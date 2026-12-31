@@ -447,7 +447,7 @@ def audit_cmd(ctx: click.Context, tenant: str, domain: str):
 
 
 @cli.command("serve")
-@click.option("--host", default="0.0.0.0", help="Web server host.")
+@click.option("--host", default="127.0.0.1", help="Web server host (defaults to localhost; use a TLS reverse proxy for public access).")
 @click.option("--port", default=8080, type=int, help="Web server port.")
 @click.pass_context
 def serve_cmd(ctx: click.Context, host: str, port: int):
@@ -455,6 +455,35 @@ def serve_cmd(ctx: click.Context, host: str, port: int):
     import uvicorn
     console.print(f"[bold green]Starting Web UI at http://{host}:{port}[/bold green]")
     uvicorn.run("web.server:app", host=host, port=port, reload=False)
+
+
+@cli.command("create-invite")
+@click.option("--email", required=True, help="Email address of the user to invite.")
+@click.pass_context
+def create_invite_cmd(ctx: click.Context, email: str):
+    """Generate a single-use 24-hour login/invite link (?ml=...) for a registered user."""
+    db: MigrationDB = ctx.obj["db"]
+    user = db.get_app_user_by_email(email)
+    if not user:
+        console.print(f"[bold red]No account found for {email}.[/bold red]")
+        raise SystemExit(1)
+    ml_tok = db.create_auth_challenge(user["id"], "magic_link", ttl_seconds=86400)
+    console_url = os.getenv("CONSOLE_URL", "http://127.0.0.1:8080").strip().rstrip("/")
+    console.print(f"[bold green]Single-use invite link (valid 24h):[/bold green]\n{console_url}/?ml={ml_tok}")
+
+
+@cli.command("rotate-token")
+@click.option("--email", required=True, help="Email address of the user whose personal token should be rotated.")
+@click.pass_context
+def rotate_token_cmd(ctx: click.Context, email: str):
+    """Rotate a user's personal access token and print the new token once."""
+    db: MigrationDB = ctx.obj["db"]
+    user = db.get_app_user_by_email(email)
+    if not user:
+        console.print(f"[bold red]No account found for {email}.[/bold red]")
+        raise SystemExit(1)
+    new_tok = db.rotate_app_user_token(user["id"])
+    console.print(f"[bold green]New personal access token for {email} (save now):[/bold green]\n{new_tok}")
 
 
 @cli.command("report")

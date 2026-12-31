@@ -11,21 +11,19 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script>
-    // Synchronously check authentication to eliminate Flash of Login Screen on page refresh
+    // Synchronously check cached user state to avoid Flash of Login Screen (always re-verified by /api/auth/me cookie)
     (function() {
       try {
-        var token = localStorage.getItem("gws_auth_token");
+        var cachedUser = localStorage.getItem("gws_auth_user");
         var isLogout = window.location.pathname.startsWith("/logout") || window.location.search.indexOf("logout=1") !== -1;
-        if (token && !isLogout) {
+        var hasMagicLink = window.location.search.indexOf("ml=") !== -1;
+        if (cachedUser && !isLogout && !hasMagicLink) {
           document.documentElement.classList.add("is-authenticated");
-          var cachedUser = localStorage.getItem("gws_auth_user");
-          if (cachedUser) {
-            var u = JSON.parse(cachedUser);
-            if (u && u.role === "ADMIN") {
-              document.documentElement.classList.add("is-admin");
-            } else if (u) {
-              document.documentElement.classList.add("is-operator");
-            }
+          var u = JSON.parse(cachedUser);
+          if (u && u.role === "ADMIN") {
+            document.documentElement.classList.add("is-admin");
+          } else if (u) {
+            document.documentElement.classList.add("is-operator");
           }
         }
       } catch(e) {}
@@ -120,6 +118,15 @@
           <input type="text" id="input-signin-token" placeholder="Paste your token (e.g. adm_... or gws_...)">
         </div>
 
+        <!-- Step-up 2FA Challenge Field (shown after Token or Magic Link on 2FA-enabled accounts) -->
+        <div class="form-group hidden" id="signin-totp-stepup-group" style="background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px; border-radius: 8px; margin-bottom: 12px;">
+          <label>🔐 Two-Factor Verification Required</label>
+          <p id="signin-totp-stepup-msg" style="font-size: 11px; color: var(--text-muted); margin: 2px 0 8px 0;">
+            Enter the 6-digit code from your Authenticator App to complete sign-in.
+          </p>
+          <input type="text" id="input-signin-stepup-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 10px; font-family: monospace;">
+        </div>
+
         <button id="btn-submit-signin" class="btn btn-primary btn-lg" style="width: 100%; margin-top: 8px;">Sign In with Authenticator →</button>
 
         <div style="text-align: center; margin-top: 12px;">
@@ -131,6 +138,14 @@
 
       <!-- Form 2: Sign Up (Email Verification & Authenticator App Pairing) -->
       <div id="signup-container" class="hidden">
+        <div id="signup-disabled-notice" class="hidden" style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; text-align: center; margin-bottom: 12px;">
+          <div style="font-size: 24px; margin-bottom: 6px;">🔒</div>
+          <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 4px;">Invite-Only Access</div>
+          <p style="font-size: 12px; color: var(--text-muted); margin: 0; line-height: 1.4;">
+            Public self-signup is disabled on this server. Ask an Administrator to create your account and share a single-use invite link.
+          </p>
+        </div>
+
         <!-- Initial Signup Inputs -->
         <div id="signup-fields-step">
           <div class="form-group">
@@ -701,20 +716,39 @@
       <div class="card">
         <div class="card-header">
           <div>
-            <h2>👥 Operator Access & Passwordless Tokens</h2>
-            <p>Share direct Magic Links with remote operators so they can run migrations without passwords.</p>
+            <h2>👥 Operator & Admin Access Management</h2>
+            <p>Create accounts and generate single-use invite links or rotate personal API tokens.</p>
           </div>
           <button id="btn-refresh-team" class="btn btn-secondary btn-sm">🔄 Refresh List</button>
         </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">
+          <div style="flex: 1; min-width: 160px;">
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 4px;">Full Name</label>
+            <input type="text" id="input-admin-create-name" placeholder="e.g. Sarah Jenkins" style="width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px;">
+          </div>
+          <div style="flex: 1.3; min-width: 200px;">
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 4px;">Work Email</label>
+            <input type="email" id="input-admin-create-email" placeholder="operator@company.com" style="width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px;">
+          </div>
+          <div style="width: 120px;">
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 4px;">Role</label>
+            <select id="select-admin-create-role" style="width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px;">
+              <option value="USER">OPERATOR</option>
+              <option value="ADMIN">ADMIN</option>
+            </select>
+          </div>
+          <button id="btn-admin-create-user" class="btn btn-primary btn-sm" style="height: 32px;">➕ Create & Generate Invite</button>
+        </div>
+        <div id="admin-invite-result" class="hidden" style="margin-bottom: 14px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 10px 14px; font-size: 12px;"></div>
         <table>
           <thead>
             <tr>
               <th>Name</th>
               <th>Email</th>
               <th>Role</th>
-              <th>Access Token</th>
+              <th>Authenticator 2FA</th>
               <th>Last Sign In</th>
-              <th>Share Action</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody id="team-table-body">
@@ -1770,9 +1804,10 @@
 
         <!-- Already Active Container -->
         <div id="totp-manage-disable-box" class="hidden" style="text-align: center; padding: 10px 0;">
-          <p style="font-size: 13px; color: #334155; margin-bottom: 16px;">
-            Authenticator App is currently <strong>Active</strong>. You can sign in using your app without needing an email code.
+          <p style="font-size: 13px; color: #334155; margin-bottom: 12px;">
+            Authenticator App is currently <strong>Active</strong>. Enter your current 6-digit code to disable 2FA:
           </p>
+          <input type="text" id="input-totp-disable-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 20px; font-weight: 800; letter-spacing: 6px; font-family: monospace; width: 160px; margin-bottom: 14px;" />
           <div style="display: flex; gap: 10px; justify-content: center;">
             <button id="btn-totp-manage-reconfigure" class="btn btn-secondary btn-sm">🔄 Pair New Device</button>
             <button id="btn-totp-manage-disable" class="btn btn-danger btn-sm">Disable Authenticator</button>
@@ -1784,6 +1819,6 @@
 
   <div id="toast-container"></div>
 
-  <script src="/static/app.js?v=9.4"></script>
+  <script src="/static/app.js?v=10.0"></script>
 </body>
 </html>

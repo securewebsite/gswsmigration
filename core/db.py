@@ -3,7 +3,9 @@ Database State Tracker and Checkpointing Engine (PostgreSQL / SQLite Dual Engine
 Ensures 100% idempotency, resumability, and auditability for all accounts and items.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+import hashlib
+import hmac
 import logging
 import os
 from pathlib import Path
@@ -242,33 +244,102 @@ class MigrationDB:
                     name TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'USER', -- 'ADMIN' or 'USER'
                     token TEXT UNIQUE NOT NULL,
+                    token_hash TEXT UNIQUE,
                     created_at TEXT NOT NULL,
                     last_login_at TEXT,
                     email_verified INTEGER DEFAULT 0,
                     totp_secret TEXT DEFAULT NULL,
                     totp_enabled INTEGER DEFAULT 0,
                     otp_code TEXT DEFAULT NULL,
-                    otp_expires_at TEXT DEFAULT NULL
+                    otp_hash TEXT DEFAULT NULL,
+                    otp_expires_at TEXT DEFAULT NULL,
+                    failed_otp_attempts INTEGER DEFAULT 0,
+                    locked_until TEXT DEFAULT NULL
                 )
             """)
 
-            # Ensure backward-compatible columns exist on SQLite
+            # Ensure backward-compatible columns exist on SQLite & PostgreSQL
+            app_user_cols = [
+                ("email_verified", "INTEGER DEFAULT 0"),
+                ("totp_secret", "TEXT DEFAULT NULL"),
+                ("totp_enabled", "INTEGER DEFAULT 0"),
+                ("otp_code", "TEXT DEFAULT NULL"),
+                ("otp_hash", "TEXT DEFAULT NULL"),
+                ("otp_expires_at", "TEXT DEFAULT NULL"),
+                ("token_hash", "TEXT DEFAULT NULL"),
+                ("failed_otp_attempts", "INTEGER DEFAULT 0"),
+                ("locked_until", "TEXT DEFAULT NULL"),
+            ]
             if not self._is_postgres:
-                for col_def in [
-                    "email_verified INTEGER DEFAULT 0",
-                    "totp_secret TEXT DEFAULT NULL",
-                    "totp_enabled INTEGER DEFAULT 0",
-                    "otp_code TEXT DEFAULT NULL",
-                    "otp_expires_at TEXT DEFAULT NULL",
-                ]:
-                    try:
-                        col_name = col_def.split()[0]
-                        cursor = conn.execute("PRAGMA table_info(app_users)")
-                        existing_cols = [r[1] for r in cursor.fetchall()]
+                try:
+                    cursor = conn.execute("PRAGMA table_info(app_users)")
+                    existing_cols = [r[1] for r in cursor.fetchall()]
+                    for col_name, col_def in app_user_cols:
                         if col_name not in existing_cols:
-                            conn.execute(f"ALTER TABLE app_users ADD COLUMN {col_def}")
+                            conn.execute(f"ALTER TABLE app_users ADD COLUMN {col_name} {col_def}")
+                except Exception:
+                    pass
+            else:
+                for col_name, col_def in app_user_cols:
+                    try:
+                        conn.execute(f"ALTER TABLE app_users ADD COLUMN IF NOT EXISTS {col_name} {col_def}")
                     except Exception:
                         pass
+
+            try:
+                conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_app_users_token_hash ON app_users(token_hash)")
+            except Exception:
+                pass
+
+            # Expiring Auth Sessions (stores SHA-256 hash only)
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS user_sessions (
+                    id {id_pk},
+                    session_hash TEXT UNIQUE NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    user_agent TEXT,
+                    ip_address TEXT
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id ON user_sessions(user_id)")
+
+            # Single-use Auth Challenges (magic links, TOTP step-up, TOTP setup)
+            conn.execute(f"""
+                CREATE TABLE IF NOT EXISTS auth_challenges (
+                    id {id_pk},
+                    challenge_hash TEXT UNIQUE NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    purpose TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used_at TEXT DEFAULT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_auth_challenges_user_id ON auth_challenges(user_id)")
+
+            # Migrate any legacy plaintext tokens to SHA-256 hashes & clear plaintext OTPs
+            try:
+                legacy_rows = conn.execute(
+                    "SELECT id, token, token_hash, otp_code FROM app_users"
+                ).fetchall()
+                for lr in legacy_rows:
+                    ld = dict(lr)
+                    uid = ld["id"]
+                    raw_tok = (ld.get("token") or "").strip()
+                    if raw_tok and not raw_tok.startswith("hashed_"):
+                        new_hash = ld.get("token_hash") or self._hash_secret(raw_tok)
+                        placeholder = f"hashed_{uid}_{secrets.token_hex(12)}"
+                        conn.execute(
+                            "UPDATE app_users SET token = ?, token_hash = ? WHERE id = ?",
+                            (placeholder, new_hash, uid),
+                        )
+                    if ld.get("otp_code"):
+                        conn.execute("UPDATE app_users SET otp_code = NULL WHERE id = ?", (uid,))
+            except Exception:
+                pass
 
             # Ensure configured Primary Admin from .env always exists and has ADMIN role
             existing_admin = conn.execute(
@@ -276,25 +347,30 @@ class MigrationDB:
             ).fetchone()
             if not existing_admin:
                 initial_token = env_token or f"adm_{secrets.token_urlsafe(24)}"
+                token_hash = self._hash_secret(initial_token)
+                placeholder = f"hashed_adm_{secrets.token_hex(12)}"
                 conn.execute("""
-                    INSERT INTO app_users (email, name, role, token, created_at, email_verified)
-                    VALUES (?, ?, ?, ?, ?, 1)
+                    INSERT INTO app_users (email, name, role, token, token_hash, created_at, email_verified)
+                    VALUES (?, ?, ?, ?, ?, ?, 1)
                 """, (
                     admin_email,
                     admin_name,
                     "ADMIN",
-                    initial_token,
+                    placeholder,
+                    token_hash,
                     datetime.utcnow().isoformat()
                 ))
                 if not env_token:
                     logger.info(
-                        f"Initialized Primary Admin account ({admin_email}). Set ADMIN_TOKEN in .env to customize."
+                        f"Initialized Primary Admin account ({admin_email}). Set ADMIN_TOKEN in .env or generate an invite link via CLI."
                     )
             else:
                 if env_token:
+                    token_hash = self._hash_secret(env_token)
+                    placeholder = f"hashed_{existing_admin['id']}_{secrets.token_hex(12)}"
                     conn.execute("""
-                        UPDATE app_users SET role = 'ADMIN', name = ?, token = ?, email_verified = 1 WHERE email = ?
-                    """, (admin_name, env_token, admin_email))
+                        UPDATE app_users SET role = 'ADMIN', name = ?, token = ?, token_hash = ?, email_verified = 1 WHERE email = ?
+                    """, (admin_name, placeholder, token_hash, admin_email))
                 else:
                     conn.execute("""
                         UPDATE app_users SET role = 'ADMIN', name = ?, email_verified = 1 WHERE email = ?
@@ -1866,10 +1942,32 @@ class MigrationDB:
     # ---------------------------------------------------------
     # App Users & Auth Methods
     # ---------------------------------------------------------
+    @staticmethod
+    def _hash_secret(raw: str) -> str:
+        """Compute deterministic SHA-256 hex digest for tokens, OTPs, and sessions."""
+        return hashlib.sha256((raw or "").strip().encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def sanitize_user(user: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Strip all sensitive secrets, hashes, OTPs, and lockout metadata from user dicts."""
+        if not user:
+            return None
+        safe_keys = (
+            "id",
+            "email",
+            "name",
+            "role",
+            "created_at",
+            "last_login_at",
+            "email_verified",
+            "totp_enabled",
+        )
+        return {k: user.get(k) for k in safe_keys if k in user or k in ("id", "email", "name", "role")}
+
     def create_app_user(
-        self, email: str, name: str, role: str = "USER", token: Optional[str] = None
+        self, email: str, name: str, role: str = "USER", token: Optional[str] = None, email_verified: int = 0
     ) -> Dict[str, Any]:
-        """Creates a new app user with an access token for passwordless auth."""
+        """Creates a new app user storing only a SHA-256 hash of its access token."""
         conn = self._get_connection()
         email_clean = email.strip().lower()
         name_clean = name.strip() or email_clean.split("@")[0]
@@ -1882,6 +1980,8 @@ class MigrationDB:
             role_clean = "ADMIN"
 
         generated_token = token or f"gws_{secrets.token_urlsafe(24)}"
+        token_hash = self._hash_secret(generated_token)
+        placeholder = f"hashed_{secrets.token_hex(16)}"
         now = datetime.utcnow().isoformat()
 
         with conn:
@@ -1889,62 +1989,76 @@ class MigrationDB:
                 "SELECT * FROM app_users WHERE email = ?", (email_clean,)
             ).fetchone()
             if existing:
-                return dict(existing)
+                return self.sanitize_user(dict(existing))
 
             conn.execute("""
-                INSERT INTO app_users (email, name, role, token, created_at, last_login_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, (email_clean, name_clean, role_clean, generated_token, now, now))
+                INSERT INTO app_users (email, name, role, token, token_hash, created_at, email_verified)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, (email_clean, name_clean, role_clean, placeholder, token_hash, now, 1 if email_verified else 0))
 
             row = conn.execute(
                 "SELECT * FROM app_users WHERE email = ?", (email_clean,)
             ).fetchone()
-            return dict(row)
+            return self.sanitize_user(dict(row))
 
-    def get_app_user_by_token(self, token: str) -> Optional[Dict[str, Any]]:
-        """Look up user by token with robust URL/prefix matching and admin token fallback."""
+    def rotate_app_user_token(self, user_id: int) -> Optional[str]:
+        """Generates a fresh personal access token for user_id, storing only its hash."""
+        conn = self._get_connection()
+        new_token = f"gws_{secrets.token_urlsafe(24)}"
+        token_hash = self._hash_secret(new_token)
+        placeholder = f"hashed_{user_id}_{secrets.token_hex(12)}"
+        with conn:
+            res = conn.execute(
+                "UPDATE app_users SET token = ?, token_hash = ? WHERE id = ?",
+                (placeholder, token_hash, user_id),
+            )
+            if res.rowcount <= 0:
+                return None
+        return new_token
+
+    def verify_app_user_token(self, token: str) -> Optional[Dict[str, Any]]:
+        """Verify an exact personal access token against SHA-256 hashes (no prefix/URL matching)."""
         if not token:
             return None
         token_clean = token.strip()
-        if "token=" in token_clean:
-            import urllib.parse
-            if "?" in token_clean:
-                q = token_clean.split("?", 1)[1]
-            else:
-                q = token_clean
-            qs = urllib.parse.parse_qs(q)
-            if "token" in qs and qs["token"]:
-                token_clean = qs["token"][0].strip()
+        if not token_clean or len(token_clean) < 16 or token_clean.endswith("...") or token_clean.endswith("…"):
+            return None
 
+        token_hash = self._hash_secret(token_clean)
         conn = self._get_connection()
-        row = conn.execute("SELECT * FROM app_users WHERE token = ?", (token_clean,)).fetchone()
-
-        if not row and (token_clean.endswith("...") or token_clean.endswith("…")):
-            prefix = token_clean.rstrip(".…").strip()
-            if len(prefix) >= 10:
-                rows = conn.execute("SELECT * FROM app_users WHERE token LIKE ?", (f"{prefix}%",)).fetchall()
-                if len(rows) == 1:
-                    row = rows[0]
+        row = conn.execute("SELECT * FROM app_users WHERE token_hash = ?", (token_hash,)).fetchone()
 
         if not row:
             admin_env_token = os.getenv("ADMIN_TOKEN", "").strip()
             admin_env_email = os.getenv("ADMIN_EMAIL", "admin@example.com").strip().lower()
-            if admin_env_token and admin_env_token not in ("CHANGE_ME_GENERATE_RANDOM_TOKEN", "your_secure_admin_token") and token_clean == admin_env_token:
+            if (
+                admin_env_token
+                and admin_env_token not in ("CHANGE_ME_GENERATE_RANDOM_TOKEN", "your_secure_admin_token")
+                and hmac.compare_digest(token_clean, admin_env_token)
+            ):
                 row = conn.execute("SELECT * FROM app_users WHERE email = ?", (admin_env_email,)).fetchone()
                 if not row:
                     row = conn.execute("SELECT * FROM app_users WHERE role = 'ADMIN'").fetchone()
 
         if row:
-            with conn:
-                conn.execute(
-                    "UPDATE app_users SET last_login_at = ? WHERE id = ?",
-                    (datetime.utcnow().isoformat(), row["id"]),
-                )
-            return dict(row)
+            return self.sanitize_user(dict(row))
         return None
 
+    def get_app_user_by_token(self, token: str) -> Optional[Dict[str, Any]]:
+        """Strict token lookup alias (exact hash only)."""
+        return self.verify_app_user_token(token)
+
+    def update_last_login(self, user_id: int) -> None:
+        """Updates last_login_at timestamp for a user."""
+        conn = self._get_connection()
+        with conn:
+            conn.execute(
+                "UPDATE app_users SET last_login_at = ? WHERE id = ?",
+                (datetime.utcnow().isoformat(), user_id),
+            )
+
     def get_app_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
-        """Look up user by email."""
+        """Look up raw user record by email (internal use; sanitize before returning to API)."""
         if not email:
             return None
         conn = self._get_connection()
@@ -1954,21 +2068,21 @@ class MigrationDB:
         return dict(row) if row else None
 
     def list_app_users(self) -> List[Dict[str, Any]]:
-        """List all registered app users and their tokens."""
+        """List all registered app users without exposing tokens, secrets, or OTP hashes."""
         conn = self._get_connection()
         rows = conn.execute(
-            "SELECT id, email, name, role, token, created_at, last_login_at FROM app_users ORDER BY id ASC"
+            "SELECT id, email, name, role, created_at, last_login_at, email_verified, totp_enabled FROM app_users ORDER BY id ASC"
         ).fetchall()
         return [dict(r) for r in rows]
 
     def get_app_user_by_id(self, user_id: int) -> Optional[Dict[str, Any]]:
-        """Look up user by ID."""
+        """Look up user by ID (internal use; sanitize before returning to API)."""
         conn = self._get_connection()
         row = conn.execute("SELECT * FROM app_users WHERE id = ?", (user_id,)).fetchone()
         return dict(row) if row else None
 
     def delete_app_user(self, user_id: int) -> bool:
-        """Deletes an app user (cannot delete primary administrator)."""
+        """Deletes an app user and revokes their sessions/challenges (protects Primary Admin)."""
         conn = self._get_connection()
         admin_env_email = os.getenv("ADMIN_EMAIL", "admin@example.com").strip().lower()
         user = self.get_app_user_by_id(user_id)
@@ -1976,8 +2090,138 @@ class MigrationDB:
             return False
 
         with conn:
+            conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM auth_challenges WHERE user_id = ?", (user_id,))
             res = conn.execute("DELETE FROM app_users WHERE id = ?", (user_id,))
             return res.rowcount > 0
+
+    def create_user_session(
+        self, user_id: int, ttl_hours: int = 12, user_agent: str = "", ip_address: str = ""
+    ) -> str:
+        """Creates an expiring session in user_sessions, returning the raw cookie/bearer token once."""
+        conn = self._get_connection()
+        raw_session = f"sess_{secrets.token_urlsafe(32)}"
+        sess_hash = self._hash_secret(raw_session)
+        now_dt = datetime.utcnow()
+        now_iso = now_dt.isoformat()
+        exp_iso = (now_dt + timedelta(hours=max(1, ttl_hours))).isoformat()
+
+        with conn:
+            conn.execute(
+                "DELETE FROM user_sessions WHERE user_id = ? AND expires_at <= ?",
+                (user_id, now_iso),
+            )
+            conn.execute(
+                """
+                INSERT INTO user_sessions (session_hash, user_id, created_at, expires_at, last_seen_at, user_agent, ip_address)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sess_hash, user_id, now_iso, exp_iso, now_iso, (user_agent or "")[:255], (ip_address or "")[:64]),
+            )
+        return raw_session
+
+    def get_user_by_session(self, raw_session: str) -> Optional[Dict[str, Any]]:
+        """Validates an expiring session token against SHA-256 hash and returns sanitized user."""
+        if not raw_session:
+            return None
+        sess_hash = self._hash_secret(raw_session.strip())
+        conn = self._get_connection()
+        now_iso = datetime.utcnow().isoformat()
+        row = conn.execute(
+            """
+            SELECT u.*, s.expires_at AS session_expires_at, s.id AS session_id
+            FROM user_sessions s
+            JOIN app_users u ON u.id = s.user_id
+            WHERE s.session_hash = ?
+            """,
+            (sess_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        if data.get("session_expires_at", "") <= now_iso:
+            with conn:
+                conn.execute("DELETE FROM user_sessions WHERE id = ?", (data["session_id"],))
+            return None
+        with conn:
+            conn.execute("UPDATE user_sessions SET last_seen_at = ? WHERE id = ?", (now_iso, data["session_id"]))
+        return self.sanitize_user(data)
+
+    def revoke_user_session(self, raw_session: str) -> None:
+        """Revokes a single session by raw token."""
+        if not raw_session:
+            return
+        sess_hash = self._hash_secret(raw_session.strip())
+        conn = self._get_connection()
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE session_hash = ?", (sess_hash,))
+
+    def revoke_all_user_sessions(self, user_id: int) -> None:
+        """Revokes all active sessions for a user."""
+        conn = self._get_connection()
+        with conn:
+            conn.execute("DELETE FROM user_sessions WHERE user_id = ?", (user_id,))
+
+    def create_auth_challenge(self, user_id: int, purpose: str, ttl_seconds: int = 900) -> str:
+        """Creates a single-use expiring auth challenge (magic_link, totp_signin, totp_setup)."""
+        conn = self._get_connection()
+        raw_token = secrets.token_urlsafe(32)
+        chal_hash = self._hash_secret(raw_token)
+        now_dt = datetime.utcnow()
+        now_iso = now_dt.isoformat()
+        exp_iso = (now_dt + timedelta(seconds=max(30, ttl_seconds))).isoformat()
+        with conn:
+            conn.execute(
+                "DELETE FROM auth_challenges WHERE expires_at <= ? OR used_at IS NOT NULL",
+                (now_iso,),
+            )
+            conn.execute(
+                """
+                INSERT INTO auth_challenges (challenge_hash, user_id, purpose, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (chal_hash, user_id, purpose, exp_iso, now_iso),
+            )
+        return raw_token
+
+    def consume_auth_challenge(self, raw_token: str, purpose: str) -> Optional[Dict[str, Any]]:
+        """Atomically consumes a single-use auth challenge if valid and returns sanitized user."""
+        if not raw_token:
+            return None
+        chal_hash = self._hash_secret(raw_token.strip())
+        conn = self._get_connection()
+        now_iso = datetime.utcnow().isoformat()
+        with conn:
+            row = conn.execute(
+                "SELECT id, user_id FROM auth_challenges WHERE challenge_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?",
+                (chal_hash, purpose, now_iso),
+            ).fetchone()
+            if not row:
+                return None
+            chal = dict(row)
+            upd = conn.execute(
+                "UPDATE auth_challenges SET used_at = ? WHERE id = ? AND used_at IS NULL",
+                (now_iso, chal["id"]),
+            )
+            if upd.rowcount != 1:
+                return None
+        user = self.get_app_user_by_id(chal["user_id"])
+        return self.sanitize_user(user)
+
+    def peek_auth_challenge(self, raw_token: str, purpose: str) -> Optional[Dict[str, Any]]:
+        """Reads an unused, non-expired challenge without consuming it yet (e.g. for TOTP challenge retries)."""
+        if not raw_token:
+            return None
+        chal_hash = self._hash_secret(raw_token.strip())
+        conn = self._get_connection()
+        now_iso = datetime.utcnow().isoformat()
+        row = conn.execute(
+            "SELECT user_id FROM auth_challenges WHERE challenge_hash = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?",
+            (chal_hash, purpose, now_iso),
+        ).fetchone()
+        if not row:
+            return None
+        return self.get_app_user_by_id(dict(row)["user_id"])
 
     def delete_migration_user(self, source_user: str) -> bool:
         """Deletes a migration user account process and its related task/item states."""
@@ -2042,38 +2286,111 @@ class MigrationDB:
         self.invalidate_stats_cache()
         return deleted
 
-    def set_app_user_otp(self, user_id: int, otp_code: str, expires_at: str) -> None:
-        """Stores a temporary OTP code for user login or email verification."""
+    def is_user_locked(self, email: str) -> Optional[int]:
+        """Returns seconds remaining if user is currently locked out from OTP/TOTP brute force."""
+        user = self.get_app_user_by_email(email)
+        if not user:
+            return None
+        locked_until = user.get("locked_until")
+        if not locked_until:
+            return None
+        now = datetime.utcnow()
+        try:
+            lock_dt = datetime.fromisoformat(locked_until)
+        except Exception:
+            return None
+        if lock_dt > now:
+            return max(1, int((lock_dt - now).total_seconds()))
+        self.reset_otp_failures(user["id"])
+        return None
+
+    def record_failed_otp_attempt(
+        self, user_id: int, max_attempts: int = 5, lock_minutes: int = 15
+    ) -> Tuple[int, Optional[str]]:
+        """Increments failed OTP/TOTP attempt counter and locks account after max_attempts."""
+        conn = self._get_connection()
+        user = self.get_app_user_by_id(user_id)
+        if not user:
+            return (0, None)
+        attempts = int(user.get("failed_otp_attempts") or 0) + 1
+        locked_until = None
+        if attempts >= max_attempts:
+            locked_until = (datetime.utcnow() + timedelta(minutes=lock_minutes)).isoformat()
+            with conn:
+                conn.execute(
+                    "UPDATE app_users SET failed_otp_attempts = ?, locked_until = ?, otp_code = NULL, otp_hash = NULL, otp_expires_at = NULL WHERE id = ?",
+                    (attempts, locked_until, user_id),
+                )
+        else:
+            with conn:
+                conn.execute(
+                    "UPDATE app_users SET failed_otp_attempts = ? WHERE id = ?",
+                    (attempts, user_id),
+                )
+        return (attempts, locked_until)
+
+    def reset_otp_failures(self, user_id: int) -> None:
+        """Clears failed OTP/TOTP attempts and lockout."""
         conn = self._get_connection()
         with conn:
             conn.execute(
-                "UPDATE app_users SET otp_code = ?, otp_expires_at = ? WHERE id = ?",
-                (otp_code.strip(), expires_at, user_id),
+                "UPDATE app_users SET failed_otp_attempts = 0, locked_until = NULL WHERE id = ?",
+                (user_id,),
             )
 
-    def verify_app_user_otp(self, email: str, otp_code: str) -> Optional[Dict[str, Any]]:
-        """Verifies an OTP code for an email and returns the user if valid and not expired."""
+    def set_app_user_otp(self, user_id: int, otp_code: str, expires_at: str) -> None:
+        """Stores a SHA-256 hash of a temporary OTP code for login or email verification."""
+        conn = self._get_connection()
+        otp_hash = self._hash_secret(otp_code.strip())
+        with conn:
+            conn.execute(
+                "UPDATE app_users SET otp_code = NULL, otp_hash = ?, otp_expires_at = ?, failed_otp_attempts = 0, locked_until = NULL WHERE id = ?",
+                (otp_hash, expires_at, user_id),
+            )
+
+    def verify_app_user_otp(self, email: str, otp_code: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """Verifies a hashed OTP code with 5-attempt lockout. Returns (sanitized_user, error_reason)."""
         conn = self._get_connection()
         email_clean = email.strip().lower()
-        row = conn.execute(
-            "SELECT * FROM app_users WHERE email = ? AND otp_code = ?",
-            (email_clean, otp_code.strip()),
-        ).fetchone()
+        row = conn.execute("SELECT * FROM app_users WHERE email = ?", (email_clean,)).fetchone()
         if not row:
-            return None
+            return (None, "INVALID")
 
         user = dict(row)
+        locked_until = user.get("locked_until")
+        if locked_until:
+            try:
+                if datetime.fromisoformat(locked_until) > datetime.utcnow():
+                    return (None, "LOCKED")
+            except Exception:
+                pass
+            self.reset_otp_failures(user["id"])
+
+        stored_hash = user.get("otp_hash")
         expires_at = user.get("otp_expires_at")
-        if expires_at and datetime.utcnow().isoformat() > expires_at:
-            return None
+        if not stored_hash or not expires_at:
+            return (None, "INVALID")
+
+        if datetime.utcnow().isoformat() > expires_at:
+            with conn:
+                conn.execute(
+                    "UPDATE app_users SET otp_code = NULL, otp_hash = NULL, otp_expires_at = NULL WHERE id = ?",
+                    (user["id"],),
+                )
+            return (None, "EXPIRED")
+
+        provided_hash = self._hash_secret(otp_code.strip())
+        if not hmac.compare_digest(stored_hash, provided_hash):
+            _, new_lock = self.record_failed_otp_attempt(user["id"])
+            return (None, "LOCKED" if new_lock else "INVALID")
 
         with conn:
             conn.execute(
-                "UPDATE app_users SET otp_code = NULL, otp_expires_at = NULL, email_verified = 1, last_login_at = ? WHERE id = ?",
+                "UPDATE app_users SET otp_code = NULL, otp_hash = NULL, otp_expires_at = NULL, failed_otp_attempts = 0, locked_until = NULL, email_verified = 1, last_login_at = ? WHERE id = ?",
                 (datetime.utcnow().isoformat(), user["id"]),
             )
         user["email_verified"] = 1
-        return user
+        return (self.sanitize_user(user), "")
 
     def verify_email(self, user_id: int) -> None:
         """Marks a user's email as verified."""

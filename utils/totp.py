@@ -67,6 +67,13 @@ def get_totp_uri(secret: str, email: str, issuer: str = "Google Workspace Migrat
     return f"otpauth://totp/{quote(label)}?secret={clean_secret}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"
 
 
+def generate_totp_qr_data_uri(uri: str, scale: int = 5) -> str:
+    """Generate an inline SVG data URI locally for the TOTP QR code without external API calls."""
+    import segno
+    qr = segno.make(uri)
+    return qr.svg_data_uri(scale=scale)
+
+
 def generate_email_otp() -> str:
     """Generates a secure 6-digit numeric OTP for email authentication."""
     return f"{secrets.randbelow(1000000):06d}"

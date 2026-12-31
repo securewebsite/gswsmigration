@@ -6,7 +6,7 @@
 let currentUser = null;
 try {
   const cachedUserStr = localStorage.getItem("gws_auth_user");
-  if (cachedUserStr && localStorage.getItem("gws_auth_token")) {
+  if (cachedUserStr) {
     currentUser = JSON.parse(cachedUserStr);
   }
 } catch (e) {}
@@ -24,20 +24,19 @@ let currentActiveUsers = [];
 let isPolling = true;
 
 // ------------------------------------------------------------------------------
-// Helper: Authenticated Fetch & Token
+// Helper: Authenticated Fetch (HttpOnly Cookie Session)
 // ------------------------------------------------------------------------------
-function getAuthToken() {
-  return localStorage.getItem("gws_auth_token") || "";
-}
-
 async function apiFetch(url, options = {}) {
-  const token = getAuthToken();
+  options.credentials = "same-origin";
   options.headers = options.headers || {};
-  if (token) {
-    options.headers["X-Auth-Token"] = token;
-    options.headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(url, options);
+  if (res.status === 401 && currentUser && !url.startsWith("/api/auth/")) {
+    localStorage.removeItem("gws_auth_user");
+    currentUser = null;
+    renderAuthView(true);
+    showToast("Your session has expired. Please sign in again.", "info");
   }
-  return fetch(url, options);
+  return res;
 }
 
 async function apiRequest(url, options = {}) {
@@ -169,13 +168,40 @@ function getTabFromHash() {
   return null;
 }
 
+function applyPublicSignupUi(enabled) {
+  const notice = document.getElementById("signup-disabled-notice");
+  const fieldsStep = document.getElementById("signup-fields-step");
+  if (enabled) {
+    notice?.classList.add("hidden");
+    fieldsStep?.classList.remove("hidden");
+  } else {
+    notice?.classList.remove("hidden");
+    fieldsStep?.classList.add("hidden");
+  }
+}
+
+function showStepUp2faPrompt(challengeToken, msg) {
+  pendingTotpChallengeToken = challengeToken;
+  renderAuthView(true);
+  btnTabSignIn?.click();
+  setAuthMode("TOKEN");
+  signinTokenGroup?.classList.add("hidden");
+  const stepupGroup = document.getElementById("signin-totp-stepup-group");
+  const stepupMsg = document.getElementById("signin-totp-stepup-msg");
+  stepupGroup?.classList.remove("hidden");
+  if (stepupMsg && msg) stepupMsg.innerText = msg;
+  if (btnSubmitSignIn) btnSubmitSignIn.innerText = "Verify 2FA & Sign In →";
+  document.getElementById("input-signin-stepup-code")?.focus();
+}
+
 async function initAuth() {
   const urlParams = new URLSearchParams(window.location.search);
   const isLoginPage = window.location.pathname === "/login" || window.location.pathname === "/login/";
   const isLogout = urlParams.has("logout");
 
   if (isLogout) {
-    localStorage.removeItem("gws_auth_token");
+    try { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
+    localStorage.removeItem("gws_auth_user");
     localStorage.removeItem("gws_active_tab");
     currentUser = null;
     window.history.replaceState({}, document.title, "/login");
@@ -183,60 +209,42 @@ async function initAuth() {
     return;
   }
 
-  // Email verification link support: /?verify_email=...&code=...
-  const verifyEmail = urlParams.get("verify_email");
-  const verifyCode = urlParams.get("code");
-  const queryToken = urlParams.get("token");
-
-  if (verifyEmail && (verifyCode || queryToken)) {
+  // Single-use Magic / Invite Link support: /?ml=...
+  const mlToken = urlParams.get("ml");
+  if (mlToken) {
+    window.history.replaceState({}, document.title, "/" + (window.location.hash || ""));
     try {
-      const res = await fetch("/api/auth/verify-email", {
+      const res = await fetch("/api/auth/magic/redeem", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: verifyEmail, code: verifyCode, token: queryToken })
+        body: JSON.stringify({ token: mlToken.trim() })
       });
       const data = await res.json();
-      if (res.ok && data.token) {
-        localStorage.setItem("gws_auth_token", data.token);
-        currentUser = data.user;
-        window.history.replaceState({}, document.title, "/" + (window.location.hash || ""));
-        showToast("Email verified successfully! You can pair Authenticator now.", "success");
-        if (data.totp_uri) {
-          showTotpSetupModal(data.totp_uri, data.totp_secret_display);
-          return;
-        }
+      if (res.ok && data.status === "TOTP_REQUIRED" && data.challenge_token) {
+        showStepUp2faPrompt(data.challenge_token, data.message);
+        showToast("Enter your 6-digit Authenticator code to finish signing in.", "info");
+        return;
       }
+      if (res.ok && data.user) {
+        currentUser = data.user;
+        localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
+        showToast(`Welcome, ${currentUser.name}!`, "success");
+        renderAppView();
+        return;
+      }
+      showToast(data.detail || "This sign-in link is invalid, expired, or already used.", "error");
     } catch (e) {
-      console.error("Auto verify error:", e);
+      console.error("Magic link redeem error:", e);
+      showToast("Failed to redeem sign-in link.", "error");
     }
   }
 
-  // Magic Link token support: /?token=... or /login?token=...
-  if (queryToken) {
-    localStorage.setItem("gws_auth_token", queryToken.trim());
-    window.history.replaceState({}, document.title, "/" + (window.location.hash || ""));
-  }
-
-  const storedToken = localStorage.getItem("gws_auth_token");
-  if (!storedToken) {
-    renderAuthView(true);
-    return;
-  }
-
-  // Pre-render immediately from cached user data to completely eliminate Flash of Login Screen
-  const cachedUserStr = localStorage.getItem("gws_auth_user");
-  if (cachedUserStr) {
-    try {
-      currentUser = JSON.parse(cachedUserStr);
-      renderAppView();
-    } catch (e) {}
-  } else {
-    renderAuthView(false);
-  }
-
+  // Verify active HttpOnly session with server
   try {
     const res = await apiFetch("/api/auth/me");
     const data = await res.json();
+    applyPublicSignupUi(Boolean(data.public_signup_enabled));
     if (data.authenticated && data.user) {
       currentUser = data.user;
       localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
@@ -245,17 +253,15 @@ async function initAuth() {
       }
       renderAppView();
     } else {
-      localStorage.removeItem("gws_auth_token");
       localStorage.removeItem("gws_auth_user");
+      currentUser = null;
       renderAuthView(true);
     }
   } catch (err) {
     console.error("Auth check failed:", err);
-    if (err && err.status === 401) {
-      localStorage.removeItem("gws_auth_token");
-      localStorage.removeItem("gws_auth_user");
-      renderAuthView(true);
-    }
+    localStorage.removeItem("gws_auth_user");
+    currentUser = null;
+    renderAuthView(true);
   }
 }
 
@@ -378,15 +384,15 @@ function renderAppView() {
 }
 
 // Sign Out
-document.getElementById("btn-signout")?.addEventListener("click", () => {
-  localStorage.removeItem("gws_auth_token");
+document.getElementById("btn-signout")?.addEventListener("click", async () => {
+  try { await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
   localStorage.removeItem("gws_auth_user");
   localStorage.removeItem("gws_active_tab");
+  pendingTotpChallengeToken = "";
   window.location.hash = "";
   currentUser = null;
   window.history.replaceState({}, document.title, "/login");
   renderAuthView(true);
-  prefetchAdminInfo();
   showToast("Signed out successfully.", "info");
 });
 
@@ -415,6 +421,7 @@ let isTokenMode = false;
 let currentAuthMode = "TOTP"; // "TOTP" | "EMAIL_OTP" | "TOKEN"
 let isEmailOtpSent = false;
 let pendingLoginEmail = "";
+let pendingTotpChallengeToken = "";
 
 const btnModeTotp = document.getElementById("btn-mode-totp");
 const btnModeOtp = document.getElementById("btn-mode-otp");
@@ -463,6 +470,8 @@ function setAuthMode(mode) {
     if (btnSwitchAuthMethod) btnSwitchAuthMethod.innerText = "Have Google Authenticator? Click here to switch";
     inputSignInEmail?.focus();
   } else if (mode === "TOKEN") {
+    pendingTotpChallengeToken = "";
+    document.getElementById("signin-totp-stepup-group")?.classList.add("hidden");
     signinEmailGroup?.classList.add("hidden");
     signinTotpGroup?.classList.add("hidden");
     signinEmailOtpGroup?.classList.add("hidden");
@@ -495,24 +504,12 @@ document.getElementById("btn-resend-email-otp")?.addEventListener("click", async
       body: JSON.stringify({ email })
     });
     const data = await res.json();
-    if (res.ok) {
-      const otpFallbackNotice = document.getElementById("signin-email-otp-fallback-notice");
-      if (data.otp_sent === false && data.otp_code) {
-        showToast(data.message || `SMTP delivery failed. Use direct passcode: ${data.otp_code}`, "warning", 8000);
-        if (otpFallbackNotice) {
-          otpFallbackNotice.classList.remove("hidden");
-          otpFallbackNotice.innerHTML = `<strong>⚠️ Email Delivery Notice:</strong> ${escapeHtml(data.reason || "SMTP server offline or misconfigured")}.<br>Direct Sign-In Passcode: <strong style="font-size: 15px; font-family: monospace; letter-spacing: 2px; color: #1e3a8a; cursor: pointer; text-decoration: underline;" id="btn-autofill-login-otp-resend" title="Click to autofill">${data.otp_code}</strong> <span style="font-size: 10px; color: #64748b;">(Click to fill)</span>`;
-          document.getElementById("btn-autofill-login-otp-resend")?.addEventListener("click", () => {
-            if (inputSignInEmailCode) {
-              inputSignInEmailCode.value = data.otp_code;
-              inputSignInEmailCode.focus();
-            }
-          });
-        }
-      } else {
-        if (otpFallbackNotice) otpFallbackNotice.classList.add("hidden");
-        showToast(data.message || `New passcode sent to ${email}! Check your inbox.`, "success");
-      }
+    if (res.ok && data.status === "TOTP_REQUIRED") {
+      setAuthMode("TOTP");
+      showToast(data.message || "Enter the 6-digit code from your Authenticator App.", "info");
+    } else if (res.ok) {
+      if (otpFallbackNotice) otpFallbackNotice.classList.add("hidden");
+      showToast(data.message || `New passcode sent to ${email}! Check your inbox.`, "success");
     } else {
       showToast(data.detail || "Failed to resend code.", "error");
     }
@@ -527,29 +524,61 @@ inputSignInEmail?.addEventListener("keydown", (e) => { if (e.key === "Enter") ha
 inputSignInTotpCode?.addEventListener("keydown", (e) => { if (e.key === "Enter") handleSignInSubmit(); });
 inputSignInEmailCode?.addEventListener("keydown", (e) => { if (e.key === "Enter") handleSignInSubmit(); });
 inputSignInToken?.addEventListener("keydown", (e) => { if (e.key === "Enter") handleSignInSubmit(); });
+document.getElementById("input-signin-stepup-code")?.addEventListener("keydown", (e) => { if (e.key === "Enter") handleSignInSubmit(); });
 
 async function handleSignInSubmit() {
+  // Step-up 2FA Verification (after Token or Magic Link)
+  if (pendingTotpChallengeToken) {
+    const stepupInput = document.getElementById("input-signin-stepup-code");
+    const code = stepupInput?.value.trim() || "";
+    if (code.length !== 6) {
+      showToast("Please enter the 6-digit code from your Authenticator App.", "error");
+      stepupInput?.focus();
+      return;
+    }
+    try {
+      btnSubmitSignIn.disabled = true;
+      const res = await fetch("/api/auth/totp/verify-signin", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge_token: pendingTotpChallengeToken, code })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.detail || "Invalid 6-digit Authenticator code.", "error");
+        stepupInput?.focus();
+        return;
+      }
+      pendingTotpChallengeToken = "";
+      document.getElementById("signin-totp-stepup-group")?.classList.add("hidden");
+      if (data.user) {
+        localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
+      }
+      currentUser = data.user;
+      showToast(`Welcome back, ${currentUser.name}!`, "success");
+      renderAppView();
+    } catch (err) {
+      showToast("Network error verifying 2FA.", "error");
+    } finally {
+      btnSubmitSignIn.disabled = false;
+    }
+    return;
+  }
+
   // Mode 1: Personal Access Token
   if (currentAuthMode === "TOKEN") {
-    let token = inputSignInToken?.value.trim() || "";
+    const token = inputSignInToken?.value.trim() || "";
     if (!token) {
       showToast("Please enter your Personal Access Token.", "error");
       inputSignInToken?.focus();
       return;
     }
-    if (token.includes("token=")) {
-      try {
-        const urlObj = new URL(token, window.location.origin);
-        token = urlObj.searchParams.get("token") || token;
-      } catch (e) {
-        const match = token.match(/token=([a-zA-Z0-9_\-]+)/);
-        if (match) token = match[1];
-      }
-    }
     try {
       btnSubmitSignIn.disabled = true;
       const res = await fetch("/api/auth/signin", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ token })
       });
@@ -558,7 +587,10 @@ async function handleSignInSubmit() {
         showToast(data.detail || "Sign in failed.", "error");
         return;
       }
-      localStorage.setItem("gws_auth_token", data.token);
+      if (data.status === "TOTP_REQUIRED" && data.challenge_token) {
+        showStepUp2faPrompt(data.challenge_token, data.message);
+        return;
+      }
       if (data.user) {
         localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
       }
@@ -594,6 +626,7 @@ async function handleSignInSubmit() {
       btnSubmitSignIn.innerText = "⏳ Verifying Authenticator Code...";
       const res = await fetch("/api/auth/otp/verify", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, code })
       });
@@ -603,7 +636,6 @@ async function handleSignInSubmit() {
         inputSignInTotpCode?.focus();
         return;
       }
-      localStorage.setItem("gws_auth_token", data.token);
       if (data.user) {
         localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
       }
@@ -634,6 +666,7 @@ async function handleSignInSubmit() {
         btnSubmitSignIn.innerText = "⏳ Verifying Passcode...";
         const res = await fetch("/api/auth/otp/verify", {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, code })
         });
@@ -643,7 +676,6 @@ async function handleSignInSubmit() {
           inputSignInEmailCode?.focus();
           return;
         }
-        localStorage.setItem("gws_auth_token", data.token);
         if (data.user) {
           localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
         }
@@ -665,36 +697,25 @@ async function handleSignInSubmit() {
       btnSubmitSignIn.innerText = "⏳ Sending Passcode...";
       const res = await fetch("/api/auth/otp/request", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email })
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(data.detail || "No account found with this email. Please sign up first.", "error");
+        showToast(data.detail || "Failed to send sign-in passcode.", "error");
+        return;
+      }
+      if (data.status === "TOTP_REQUIRED") {
+        setAuthMode("TOTP");
+        showToast(data.message || "2FA is active. Enter your 6-digit Authenticator code.", "info");
         return;
       }
       pendingLoginEmail = email;
       isEmailOtpSent = true;
       signinEmailOtpGroup?.classList.remove("hidden");
       btnSubmitSignIn.innerText = "Verify & Sign In →";
-
-      const otpFallbackNotice = document.getElementById("signin-email-otp-fallback-notice");
-      if (data.otp_sent === false && data.otp_code) {
-        showToast(data.message || `SMTP delivery failed. Use direct passcode: ${data.otp_code}`, "warning", 8000);
-        if (otpFallbackNotice) {
-          otpFallbackNotice.classList.remove("hidden");
-          otpFallbackNotice.innerHTML = `<strong>⚠️ Email Delivery Notice:</strong> ${escapeHtml(data.reason || "SMTP server offline or misconfigured")}.<br>Direct Sign-In Passcode: <strong style="font-size: 15px; font-family: monospace; letter-spacing: 2px; color: #1e3a8a; cursor: pointer; text-decoration: underline;" id="btn-autofill-login-otp" title="Click to autofill">${data.otp_code}</strong> <span style="font-size: 10px; color: #64748b;">(Click to fill)</span>`;
-          document.getElementById("btn-autofill-login-otp")?.addEventListener("click", () => {
-            if (inputSignInEmailCode) {
-              inputSignInEmailCode.value = data.otp_code;
-              inputSignInEmailCode.focus();
-            }
-          });
-        }
-      } else {
-        if (otpFallbackNotice) otpFallbackNotice.classList.add("hidden");
-        showToast(`Passcode sent to ${email}! Check your inbox.`, "success");
-      }
+      showToast(data.message || `Passcode sent to ${email}! Check your inbox.`, "success");
       inputSignInEmailCode?.focus();
     } catch (err) {
       showToast("Network error requesting passcode.", "error");
@@ -708,10 +729,11 @@ async function handleSignInSubmit() {
 let signupSession = {
   email: "",
   name: "",
-  token: "",
+  setup_token: "",
   totp_uri: "",
   totp_secret: "",
-  totp_secret_display: ""
+  totp_secret_display: "",
+  qr_data_uri: ""
 };
 
 // Step 1: Submit Initial Signup
@@ -732,8 +754,9 @@ document.getElementById("btn-submit-signup")?.addEventListener("click", async ()
   try {
     const res = await fetch("/api/auth/signup", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, email, role: "USER" })
+      body: JSON.stringify({ name, email })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -742,43 +765,23 @@ document.getElementById("btn-submit-signup")?.addEventListener("click", async ()
     }
 
     signupSession = {
-      email: data.email,
-      name: data.user?.name || name,
-      token: data.token,
-      totp_uri: data.totp_uri,
-      totp_secret: data.totp_secret,
-      totp_secret_display: data.totp_secret_display
+      email: data.email || email.toLowerCase(),
+      name,
+      setup_token: "",
+      totp_uri: "",
+      totp_secret: "",
+      totp_secret_display: "",
+      qr_data_uri: ""
     };
 
-    localStorage.setItem("gws_auth_token", data.token);
-    localStorage.removeItem("gws_active_tab"); // Clear any previous active tab cookie/storage
-    window.location.hash = "operator-wizard"; // Land directly on Wizard
-    currentUser = data.user;
-
-    // Transition UI to Verification Step
+    // Transition UI to Email Verification Step
     document.getElementById("signup-fields-step")?.classList.add("hidden");
     const verifyStep = document.getElementById("signup-verify-step");
     verifyStep?.classList.remove("hidden");
 
     const emailDisplay = document.getElementById("signup-target-email-display");
-    if (emailDisplay) emailDisplay.innerText = data.email;
-
-    const noticeEl = document.getElementById("signup-email-fallback-notice");
-    if (!data.otp_sent && noticeEl) {
-      noticeEl.classList.remove("hidden");
-      noticeEl.innerHTML = `<strong>⚠️ Email Delivery Notice:</strong> ${escapeHtml(data.reason || "SMTP server offline or misconfigured")}.<br>Direct Verification Code: <strong style="font-size: 15px; font-family: monospace; letter-spacing: 2px; color: #1e3a8a; cursor: pointer; text-decoration: underline;" id="btn-autofill-signup-otp" title="Click to autofill">${data.otp_code}</strong> <span style="font-size: 10px; color: #64748b;">(Click to fill)</span>`;
-      document.getElementById("btn-autofill-signup-otp")?.addEventListener("click", () => {
-        const inputVerify = document.getElementById("input-signup-verify-code");
-        if (inputVerify) {
-          inputVerify.value = data.otp_code;
-          inputVerify.focus();
-        }
-      });
-      showToast("SMTP delivery issue: Direct verification code displayed below.", "warning", 8000);
-    } else {
-      if (noticeEl) noticeEl.classList.add("hidden");
-      showToast("Verification code dispatched! Enter code to proceed.", "success");
-    }
+    if (emailDisplay) emailDisplay.innerText = signupSession.email;
+    showToast(data.message || "Verification code sent to your email!", "success");
     document.getElementById("input-signup-verify-code")?.focus();
   } catch (err) {
     showToast("Error creating account.", "error");
@@ -799,6 +802,7 @@ document.getElementById("btn-verify-signup-email")?.addEventListener("click", as
   try {
     const res = await fetch("/api/auth/verify-email", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email: signupSession.email, code: code })
     });
@@ -808,6 +812,11 @@ document.getElementById("btn-verify-signup-email")?.addEventListener("click", as
       return;
     }
 
+    signupSession.setup_token = data.setup_token || "";
+    signupSession.totp_uri = data.totp_uri || "";
+    signupSession.totp_secret = data.totp_secret || "";
+    signupSession.totp_secret_display = data.totp_secret_display || "";
+    signupSession.qr_data_uri = data.qr_data_uri || "";
     showToast("Email verified successfully!", "success");
 
     // Transition to Authenticator Step
@@ -818,14 +827,11 @@ document.getElementById("btn-verify-signup-email")?.addEventListener("click", as
     const qrImg = document.getElementById("totp-qr-image");
     const secretKeyDisplay = document.getElementById("totp-secret-key-display");
 
-    const uri = data.totp_uri || signupSession.totp_uri;
-    const secretDisplay = data.totp_secret_display || signupSession.totp_secret_display;
-
-    if (qrImg && uri) {
-      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(uri)}`;
+    if (qrImg && data.qr_data_uri) {
+      qrImg.src = data.qr_data_uri;
     }
     if (secretKeyDisplay) {
-      secretKeyDisplay.innerText = secretDisplay || signupSession.totp_secret;
+      secretKeyDisplay.innerText = data.totp_secret_display || data.totp_secret || "";
     }
 
     document.getElementById("input-totp-activate-code")?.focus();
@@ -855,7 +861,7 @@ document.getElementById("btn-activate-totp-submit")?.addEventListener("click", a
     const res = await apiFetch("/api/auth/totp/activate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, email: signupSession.email })
+      body: JSON.stringify({ code, setup_token: signupSession.setup_token })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -863,6 +869,10 @@ document.getElementById("btn-activate-totp-submit")?.addEventListener("click", a
       return;
     }
 
+    if (data.user) {
+      currentUser = data.user;
+      localStorage.setItem("gws_auth_user", JSON.stringify(data.user));
+    }
     showToast("✅ Authenticator App (2FA) successfully paired and activated!", "success");
     renderAppView();
   } catch (err) {
@@ -870,15 +880,18 @@ document.getElementById("btn-activate-totp-submit")?.addEventListener("click", a
   }
 });
 
-// Skip Authenticator setup
+// Skip Authenticator setup -> ask user to sign in via Email OTP
 document.getElementById("btn-skip-totp")?.addEventListener("click", () => {
-  showToast("Authenticator setup skipped. Entering console...", "info");
-  renderAppView();
+  showToast("Account verified! Please sign in via Email OTP or configure 2FA anytime in console.", "info");
+  btnTabSignIn?.click();
+  setAuthMode("EMAIL_OTP");
 });
 
-// Show TOTP Setup in a Modal (callable from anywhere)
-function showTotpSetupModal(uri, secretDisplay) {
-  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(uri)}`;
+// Show TOTP Setup in a Modal (callable from anywhere, renders local SVG QR URI)
+function showTotpSetupModal(uri, secretDisplay, qrDataUri) {
+  const imgHtml = qrDataUri
+    ? `<img src="${qrDataUri}" alt="QR Code" style="width: 150px; height: 150px; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: #fff; margin-bottom: 12px;">`
+    : "";
   showModal(
     "📲 Pair Authenticator App (2FA)",
     `
@@ -886,9 +899,9 @@ function showTotpSetupModal(uri, secretDisplay) {
         <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px;">
           Scan with <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>, or <strong>Authy</strong>:
         </p>
-        <img src="${qrUrl}" alt="QR Code" style="width: 150px; height: 150px; border: 1px solid var(--border); border-radius: 6px; padding: 4px; background: #fff; margin-bottom: 12px;">
+        ${imgHtml}
         <div style="background: var(--bg-subtle); padding: 8px; border-radius: 6px; font-family: monospace; font-size: 13px; font-weight: 700; color: var(--primary); margin-bottom: 14px;">
-          ${secretDisplay || uri}
+          ${escapeHtml(secretDisplay || uri)}
         </div>
         <p style="font-size: 12px; color: var(--text-muted);">
           Then use the 6-digit OTP passcode whenever you sign in!
@@ -1989,28 +2002,26 @@ async function loadTeamUsers() {
 
     tbody.innerHTML = users.map(u => {
       const roleBadge = u.role === "ADMIN" ? `<span class="badge badge-admin">ADMIN</span>` : `<span class="badge badge-operator">OPERATOR</span>`;
-      const magicLink = `${window.location.origin}/?token=${u.token}`;
+      const totpBadge = u.totp_enabled ? `<span class="badge badge-success">🔒 Active</span>` : `<span style="font-size: 11px; color: var(--text-muted);">Not enabled</span>`;
+      const safeName = escapeHtml(u.name || "");
+      const safeEmail = escapeHtml(u.email || "");
       return `
         <tr>
-          <td><strong>${u.name}</strong></td>
-          <td>${u.email}</td>
+          <td><strong>${safeName}</strong></td>
+          <td>${safeEmail}</td>
           <td>${roleBadge}</td>
-          <td>
-            <code style="font-family: var(--font-mono); font-size: 11px; background: var(--bg-subtle); padding: 2px 6px; border-radius: 4px; cursor: pointer;" title="Click to copy full token" onclick="navigator.clipboard.writeText('${u.token}'); showToast('Full access token copied!', 'success');">
-              ${u.token.substring(0, 16)}... 📋
-            </code>
-          </td>
+          <td>${totpBadge}</td>
           <td><span style="font-size: 12px; color: var(--text-muted);">${u.last_login_at ? new Date(u.last_login_at).toLocaleString() : 'Never'}</span></td>
           <td>
             <div style="display: flex; gap: 6px; align-items: center;">
-              <button class="btn btn-secondary btn-sm" onclick="navigator.clipboard.writeText('${magicLink}'); showToast('Magic link copied! Share with operator.', 'success');" title="Copy 1-Click Login Link">
-                🔗 Copy Link
+              <button class="btn btn-secondary btn-sm" onclick="createUserInviteLink(${u.id}, '${safeEmail}')" title="Generate 1-Time Login Link">
+                🔗 1-Time Invite
               </button>
-              <button class="btn btn-secondary btn-sm" onclick="navigator.clipboard.writeText('${u.token}'); showToast('Full access token copied!', 'success');" title="Copy Raw Access Token">
-                🔑 Token
+              <button class="btn btn-secondary btn-sm" onclick="rotateUserAccessToken(${u.id}, '${safeEmail}')" title="Rotate Personal Access Token">
+                🔑 Rotate Token
               </button>
               ${u.is_primary_admin ? '' : `
-              <button class="btn btn-secondary btn-sm" style="color: #ef4444; border-color: #fecaca; padding: 4px 8px;" onclick="deleteOperatorUser(${u.id}, '${u.email}')" title="Delete operator account">
+              <button class="btn btn-secondary btn-sm" style="color: #ef4444; border-color: #fecaca; padding: 4px 8px;" onclick="deleteOperatorUser(${u.id}, '${safeEmail}')" title="Delete operator account">
                 🗑️
               </button>
               `}
@@ -2023,6 +2034,90 @@ async function loadTeamUsers() {
     console.error("Error loading team:", err);
   }
 }
+
+function showAdminSecretBanner(title, value, copyLabel) {
+  const banner = document.getElementById("admin-invite-result");
+  if (!banner) return;
+  banner.classList.remove("hidden");
+  banner.innerHTML = `
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <div>
+        <strong>${escapeHtml(title)}</strong><br>
+        <code id="admin-one-time-secret-val" style="font-family: monospace; word-break: break-all; background: #fff; padding: 3px 6px; border-radius: 4px; display: inline-block; margin-top: 4px;">${escapeHtml(value)}</code>
+      </div>
+      <button id="btn-copy-admin-secret" class="btn btn-primary btn-sm">📋 ${escapeHtml(copyLabel)}</button>
+    </div>
+  `;
+  document.getElementById("btn-copy-admin-secret")?.addEventListener("click", () => {
+    navigator.clipboard.writeText(value);
+    showToast(`${copyLabel} copied!`, "success");
+  });
+}
+
+window.createUserInviteLink = async function(userId, email) {
+  try {
+    const res = await apiFetch(`/api/auth/users/${userId}/invite`, { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.detail || "Failed to generate invite link.", "error");
+      return;
+    }
+    showAdminSecretBanner(`Single-use login link for ${email} (valid 24h):`, data.invite_link, "Copy Link");
+    showToast(data.email_sent ? `Invite emailed to ${email}!` : "Single-use invite link generated below.", "success");
+  } catch (err) {
+    showToast("Network error generating invite.", "error");
+  }
+};
+
+window.rotateUserAccessToken = async function(userId, email) {
+  showModal(
+    "Rotate Personal Access Token",
+    `Generate a new personal access token for <strong>${escapeHtml(email)}</strong>?<br><br>Any previous personal token for this user will immediately stop working.`,
+    async () => {
+      try {
+        const res = await apiFetch(`/api/auth/users/${userId}/rotate-token`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.detail || "Failed to rotate token.", "error");
+          return;
+        }
+        showAdminSecretBanner(`New one-time token for ${email} (save now):`, data.token, "Copy Token");
+        showToast("Personal access token rotated.", "success");
+      } catch (err) {
+        showToast("Network error rotating token.", "error");
+      }
+    }
+  );
+};
+
+document.getElementById("btn-admin-create-user")?.addEventListener("click", async () => {
+  const name = document.getElementById("input-admin-create-name")?.value.trim() || "";
+  const email = document.getElementById("input-admin-create-email")?.value.trim().toLowerCase() || "";
+  const role = document.getElementById("select-admin-create-role")?.value || "USER";
+  if (!email || !email.includes("@")) {
+    showToast("Please enter a valid work email address.", "error");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/auth/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, email, role, send_invite: true })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.detail || "Failed to create user.", "error");
+      return;
+    }
+    document.getElementById("input-admin-create-name").value = "";
+    document.getElementById("input-admin-create-email").value = "";
+    showAdminSecretBanner(`Single-use invite link for ${email} (valid 24h):`, data.invite_link, "Copy Link");
+    showToast(data.message || "User created!", "success");
+    loadTeamUsers();
+  } catch (err) {
+    showToast("Network error creating user.", "error");
+  }
+});
 
 window.deleteOperatorUser = async function(userId, email) {
   showModal(
@@ -3587,8 +3682,8 @@ async function loadTotpSetupData() {
     const data = await res.json();
     const qrImg = document.getElementById("totp-manage-qr-img");
     const keyDisplay = document.getElementById("totp-manage-key-display");
-    if (qrImg) {
-      qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(data.uri)}`;
+    if (qrImg && data.qr_data_uri) {
+      qrImg.src = data.qr_data_uri;
     }
     if (keyDisplay) {
       keyDisplay.innerText = data.secret_display || data.secret;
@@ -3646,12 +3741,23 @@ document.getElementById("btn-totp-manage-activate")?.addEventListener("click", a
 });
 
 document.getElementById("btn-totp-manage-disable")?.addEventListener("click", async () => {
+  const code = document.getElementById("input-totp-disable-code")?.value.trim() || "";
+  if (code.length !== 6) {
+    showToast("Enter your current 6-digit Authenticator code to disable 2FA.", "error");
+    document.getElementById("input-totp-disable-code")?.focus();
+    return;
+  }
   try {
-    const res = await apiFetch("/api/auth/totp/disable", { method: "POST" });
+    const res = await apiFetch("/api/auth/totp/disable", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code })
+    });
     const data = await res.json();
     if (res.ok) {
       showToast("Authenticator App disabled.", "info");
       currentUser = data.user;
+      document.getElementById("input-totp-disable-code").value = "";
       openTotpManageModal();
     } else {
       showToast(data.detail || "Failed to disable Authenticator.", "error");

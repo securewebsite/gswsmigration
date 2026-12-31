@@ -23,9 +23,9 @@ This guide details the complete 8-stage enterprise workflow for **Domain Release
 
 You can launch a full interactive web console that allows remote operators and users to log in, run steps, and monitor progress:
 ```bash
-python cli.py serve --host 0.0.0.0 --port 8080
+python cli.py serve --host 127.0.0.1 --port 8080
 ```
-Open in browser: `http://localhost:8080` (or server IP / domain).
+Open in browser: `http://127.0.0.1:8080` locally (or configure [nginx.conf](file:///Users/om/Desktop/webmitragws/nginx.conf) with HTTPS TLS for remote operator access).
 
 Features included in the Web UI:
 - **8-Stage Pipeline Visualizer**: Interactive triggers for user provisioning, data migration, and domain renaming.

@@ -98,7 +98,7 @@ def send_magic_link_email(
     to_email: str,
     user_name: str,
     magic_link: str,
-    token: str,
+    token: Optional[str] = None,
     override_cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
@@ -148,16 +148,25 @@ def send_magic_link_email(
         msg["From"] = f"Workspace Migration <{from_addr}>"
         msg["To"] = to_email
 
+        token_text = f"\nYour Personal Access Token: {token}\n" if token else ""
         text_content = f"""Hello {user_name},
 
 Click the link below to access the Google Workspace Migration Console:
 {magic_link}
-
-Your Personal Access Token: {token}
-
-This link allows you to log in securely without entering a password.
+{token_text}
+This single-use link expires in 15 minutes and allows you to sign in securely.
 If you did not request this email, you can safely ignore it.
 """
+        token_html_block = (
+            f"""
+    <div style="background: #f1f5f9; padding: 14px; border-radius: 6px; margin-top: 24px; font-size: 12px; color: #475569;">
+      <strong>Your Personal Access Token:</strong><br/>
+      <code style="font-family: monospace; background: #e2e8f0; padding: 3px 6px; border-radius: 4px; display: inline-block; margin-top: 6px; word-break: break-all; color: #0f172a;">{token}</code>
+      <p style="margin: 6px 0 0 0; font-size: 11px; color: #64748b;">You can also paste this token directly into the login prompt.</p>
+    </div>"""
+            if token
+            else ""
+        )
 
         html_content = f"""<!DOCTYPE html>
 <html>
@@ -171,7 +180,7 @@ If you did not request this email, you can safely ignore it.
     
     <p style="font-size: 14px; color: #334155; line-height: 1.5;">Hello <strong>{user_name}</strong>,</p>
     <p style="font-size: 14px; color: #334155; line-height: 1.5;">
-      You requested a sign-in link for your account (<code>{to_email}</code>). Click the button below to sign in instantly without a password:
+      You requested a sign-in link for your account (<code>{to_email}</code>). Click the button below to sign in securely (link expires in 15 minutes):
     </p>
     
     <div style="text-align: center; margin: 30px 0;">
@@ -179,15 +188,10 @@ If you did not request this email, you can safely ignore it.
         Sign In to Migration Console →
       </a>
     </div>
-
-    <div style="background: #f1f5f9; padding: 14px; border-radius: 6px; margin-top: 24px; font-size: 12px; color: #475569;">
-      <strong>Your Personal Access Token:</strong><br/>
-      <code style="font-family: monospace; background: #e2e8f0; padding: 3px 6px; border-radius: 4px; display: inline-block; margin-top: 6px; word-break: break-all; color: #0f172a;">{token}</code>
-      <p style="margin: 6px 0 0 0; font-size: 11px; color: #64748b;">You can also paste this token directly into the login prompt.</p>
-    </div>
+{token_html_block}
     
     <p style="font-size: 11px; color: #94a3b8; margin-top: 24px; text-align: center; line-height: 1.4;">
-      This link was sent from your Google Workspace Migration Console server.<br/>
+      This single-use link was sent from your Google Workspace Migration Console server.<br/>
       If you did not request this link, you can safely disregard this message.
     </p>
   </div>

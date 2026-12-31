@@ -135,8 +135,12 @@ pip install -r requirements.txt
 # Verify Google API connectivity
 python cli.py preflight
 
-# Start the Web Console
-python cli.py serve --host 0.0.0.0 --port 8080
+# Start the Web Console (binds to 127.0.0.1:8080 by default; put behind HTTPS nginx.conf for remote access)
+python cli.py serve --host 127.0.0.1 --port 8080
+
+# Generate a single-use invite link or rotate a personal access token
+python cli.py create-invite --email admin@example.com
+python cli.py rotate-token --email admin@example.com
 ```
 Open `http://localhost:8080` in your browser.
 
