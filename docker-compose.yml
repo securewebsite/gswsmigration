@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  migration-app:
+    build: .
+    container_name: gws-migration-app
+    restart: unless-stopped
+    volumes:
+      - ./credentials:/app/credentials
+      - ./logs:/app/logs
+      - ./reports:/app/reports
+      - ./migration_state.db:/app/migration_state.db
+      - ./mapping.csv:/app/mapping.csv
+      - ./config.yaml:/app/config.yaml
+    ports:
+      - "127.0.0.1:8080:8080"

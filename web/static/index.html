@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <link rel="stylesheet" href="/static/style.css?v=5.7">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    // Synchronously check authentication to eliminate Flash of Login Screen on page refresh
+    (function() {
+      try {
+        var token = localStorage.getItem("gws_auth_token");
+        var isLogout = window.location.pathname.startsWith("/logout") || window.location.search.indexOf("logout=1") !== -1;
+        if (token && !isLogout) {
+          document.documentElement.classList.add("is-authenticated");
+          var cachedUser = localStorage.getItem("gws_auth_user");
+          if (cachedUser) {
+            var u = JSON.parse(cachedUser);
+            if (u && u.role === "ADMIN") {
+              document.documentElement.classList.add("is-admin");
+            } else if (u) {
+              document.documentElement.classList.add("is-operator");
+            }
+          }
+        }
+      } catch(e) {}
+    })();
+  </script>
+  <style>
+    /* Prevent Flash of Login Screen on page refresh for authenticated sessions */
+    html.is-authenticated #auth-view {
+      display: none !important;
+    }
+    html.is-authenticated #app-view {
+      display: block !important;
+    }
+    /* Prevent Flash of Admin content to Operators */
+    html.is-operator .admin-pane,
+    html.is-operator .admin-tab,
+    html.is-operator .admin-only {
+      display: none !important;
+    }
+    /* Prevent Flash of Operator content to Admins */
+    html.is-admin .operator-pane,
+    html.is-admin .operator-tab {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =========================================================================
+       VIEW 1: PASSWORDLESS AUTHENTICATION LOGIN PAGE (Sign In / Sign Up)
+       ========================================================================= -->
+  <div id="auth-view" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-logo-badge">🔄</div>
+        <h1>Google Workspace Migration Portal</h1>
+        <p>Enterprise cross-tenant migration suite (Mail, Drive, Contacts, Calendar)</p>
+      </div>
+
+      <!-- Segmented Tab: Sign In vs Sign Up -->
+      <div class="auth-tabs">
+        <button id="btn-tab-signin" class="auth-tab-btn active">Sign In</button>
+        <button id="btn-tab-signup" class="auth-tab-btn">Sign Up</button>
+      </div>
+
+      <!-- Form 1: Sign In (Authenticator / Email OTP / Token) -->
+      <div id="signin-container">
+        <!-- 3-Way Mode Switcher -->
+        <div style="display: flex; gap: 4px; margin-bottom: 16px; background: #f1f5f9; padding: 4px; border-radius: 8px;">
+          <button type="button" id="btn-mode-totp" class="btn btn-sm" style="flex: 1; font-size: 11px; background: #ffffff; color: var(--primary); font-weight: 700; box-shadow: 0 1px 2px rgba(0,0,0,0.05); border: 1px solid var(--border);">
+            📲 Authenticator
+          </button>
+          <button type="button" id="btn-mode-otp" class="btn btn-sm" style="flex: 1; font-size: 11px; background: transparent; color: var(--text-muted); border: none;">
+            ✉️ Email OTP
+          </button>
+          <button type="button" id="btn-mode-token" class="btn btn-sm" style="flex: 1; font-size: 11px; background: transparent; color: var(--text-muted); border: none;">
+            🔑 Token
+          </button>
+        </div>
+
+        <!-- Work Email Field -->
+        <div class="form-group" id="signin-email-group">
+          <label>Work Email Address</label>
+          <input type="email" id="input-signin-email" placeholder="e.g. admin@example.com" autofocus>
+        </div>
+
+        <!-- Authenticator 6-Digit Code Field -->
+        <div class="form-group" id="signin-totp-group">
+          <label>📲 Authenticator App 6-Digit Code</label>
+          <input type="text" id="input-signin-totp-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 10px; font-family: monospace;">
+          <p style="font-size: 11px; color: var(--text-muted); margin: 6px 0 0 0; line-height: 1.4;">
+            Open Google Authenticator on your phone and enter the 6-digit code.
+          </p>
+        </div>
+
+        <!-- Email OTP 6-Digit Code Field -->
+        <div class="form-group hidden" id="signin-email-otp-group">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+            <label>✉️ 6-Digit Email Passcode</label>
+            <a href="#" id="btn-resend-email-otp" style="font-size: 11px; color: var(--primary); text-decoration: none;">✉️ Resend OTP</a>
+          </div>
+          <input type="text" id="input-signin-email-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 10px; font-family: monospace;">
+          <p id="signin-email-otp-hint" style="font-size: 11px; color: var(--text-muted); margin: 6px 0 0 0; line-height: 1.4;">
+            Check your inbox for the 6-digit code sent to your email.
+          </p>
+          <div id="signin-email-otp-fallback-notice" class="hidden" style="margin-top: 8px; font-size: 11px; color: #854d0e; background: #fef9c3; border: 1px solid #fde047; padding: 8px 10px; border-radius: 6px; line-height: 1.4;"></div>
+        </div>
+
+        <!-- Personal Access Token Field -->
+        <div class="form-group hidden" id="signin-token-group">
+          <label>Personal Access Token</label>
+          <input type="text" id="input-signin-token" placeholder="Paste your token (e.g. adm_... or gws_...)">
+        </div>
+
+        <button id="btn-submit-signin" class="btn btn-primary btn-lg" style="width: 100%; margin-top: 8px;">Sign In with Authenticator →</button>
+
+        <div style="text-align: center; margin-top: 12px;">
+          <a href="#" id="btn-switch-auth-method" style="font-size: 11px; color: var(--primary); text-decoration: none;">
+            Prefer Email OTP? Click here to switch
+          </a>
+        </div>
+      </div>
+
+      <!-- Form 2: Sign Up (Email Verification & Authenticator App Pairing) -->
+      <div id="signup-container" class="hidden">
+        <!-- Initial Signup Inputs -->
+        <div id="signup-fields-step">
+          <div class="form-group">
+            <label>Full Name</label>
+            <input type="text" id="input-signup-name" placeholder="e.g. Sarah Jenkins">
+          </div>
+
+          <div class="form-group">
+            <label>Work Email Address</label>
+            <input type="email" id="input-signup-email" placeholder="e.g. sarah@company.com">
+          </div>
+
+          <button id="btn-submit-signup" class="btn btn-primary btn-lg" style="width: 100%; margin-top: 8px;">
+            Create Account & Send Verification Email
+          </button>
+        </div>
+
+        <!-- Verification Step: Enter 6-digit email code -->
+        <div id="signup-verify-step" class="hidden" style="margin-top: 10px;">
+          <div style="background: #f8fafc; border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 16px;">
+            <div style="font-size: 13px; font-weight: 700; color: #0f172a; margin-bottom: 4px;">
+              ✉️ Step 1: Verify Your Email
+            </div>
+            <p style="font-size: 11px; color: var(--text-muted); margin: 0 0 12px 0;">
+              Enter the 6-digit verification code sent to <code id="signup-target-email-display"></code>:
+            </p>
+            <input type="text" id="input-signup-verify-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 8px; font-family: monospace; width: 100%; margin-bottom: 10px;">
+            <div id="signup-email-fallback-notice" class="hidden" style="margin-bottom: 10px; font-size: 11px; color: #854d0e; background: #fef9c3; padding: 8px; border-radius: 4px;"></div>
+            <button id="btn-verify-signup-email" class="btn btn-primary btn-lg" style="width: 100%;">
+              Verify Email & Proceed to Authenticator Setup →
+            </button>
+          </div>
+        </div>
+
+        <!-- Authenticator App (TOTP) Setup Step -->
+        <div id="signup-totp-step" class="hidden" style="margin-top: 10px;">
+          <div style="background: #ffffff; border: 2px solid #3b82f6; border-radius: 8px; padding: 18px; margin-bottom: 16px; text-align: center;">
+            <div style="display: inline-block; font-size: 28px; margin-bottom: 4px;">📲</div>
+            <div style="font-size: 14px; font-weight: 800; color: #0f172a; margin-bottom: 4px;">
+              Step 2: Set Up Authenticator App (2FA)
+            </div>
+            <p style="font-size: 11px; color: var(--text-muted); margin: 0 0 14px 0;">
+              Scan with <strong>Google Authenticator</strong>, <strong>Microsoft Authenticator</strong>, or <strong>Authy</strong>:
+            </p>
+
+            <div style="display: flex; justify-content: center; margin-bottom: 14px;">
+              <img id="totp-qr-image" src="" alt="Authenticator QR Code" style="width: 160px; height: 160px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px; background: #ffffff;">
+            </div>
+
+            <div style="background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 6px; padding: 10px; margin-bottom: 14px;">
+              <div style="font-size: 10px; font-weight: 600; color: #64748b; text-transform: uppercase;">Manual Entry Key:</div>
+              <code id="totp-secret-key-display" style="font-family: monospace; font-size: 13px; font-weight: 700; color: #2563eb; display: block; margin: 4px 0; word-break: break-all;"></code>
+              <button type="button" id="btn-copy-totp-secret" class="btn btn-secondary btn-sm" style="font-size: 10px; padding: 3px 8px;">📋 Copy Key</button>
+            </div>
+
+            <div class="form-group" style="text-align: left; margin-bottom: 12px;">
+              <label style="font-size: 11px;">Enter 6-digit code from your Authenticator app:</label>
+              <input type="text" id="input-totp-activate-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 22px; font-weight: 800; letter-spacing: 8px; font-family: monospace; width: 100%;">
+            </div>
+
+            <button id="btn-activate-totp-submit" class="btn btn-success btn-lg" style="width: 100%; margin-bottom: 8px;">
+              ✅ Verify & Activate Authenticator
+            </button>
+            <button id="btn-skip-totp" class="btn btn-secondary btn-sm" style="width: 100%;">
+              Skip for now & Enter Console →
+            </button>
+          </div>
+        </div>
+
+        <!-- Token Backup Card -->
+        <div id="signup-token-result" class="hidden" style="margin-top: 14px;">
+          <div class="token-display-box">
+            <div style="font-size: 12px; font-weight: 600; color: var(--success); margin-bottom: 6px;">
+              ✅ Account Active! Your Personal Access Token:
+            </div>
+            <code id="newly-generated-token" class="token-code"></code>
+            <div style="display: flex; gap: 8px;">
+              <button id="btn-copy-new-token" class="btn btn-secondary btn-sm" style="flex: 1;">📋 Copy Token</button>
+              <button id="btn-copy-magic-link" class="btn btn-secondary btn-sm" style="flex: 1;">🔗 Copy Magic Link</button>
+            </div>
+          </div>
+          <button id="btn-enter-console-after-signup" class="btn btn-success btn-lg" style="width: 100%;">
+            Enter Console Now →
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+
+  <!-- =========================================================================
+       VIEW 2: MAIN CONSOLE (Logged-in application, hidden until authenticated)
+       ========================================================================= -->
+  <div id="app-view" class="container hidden">
+
+    <!-- Top Navigation Header -->
+    <header>
+      <div class="brand">
+        <div class="brand-icon">🔄</div>
+        <div class="brand-text">
+          <h1 id="header-console-title">Google Workspace Migration Console</h1>
+          <p id="header-console-subtitle">Cross-Tenant Migration Suite</p>
+        </div>
+      </div>
+
+      <div class="header-user-status">
+        <div class="user-pill">
+          <span id="user-display-name">Loading...</span>
+          <span id="user-role-badge" class="badge badge-admin">ADMIN</span>
+        </div>
+        <button id="btn-header-refresh" class="btn btn-secondary btn-sm" title="Refresh real-time migration progress from database" style="display: inline-flex; align-items: center; gap: 5px; font-weight: 600;">
+          <span class="refresh-icon">🔄</span> Refresh Progress
+        </button>
+        <button id="btn-header-totp" class="btn btn-secondary btn-sm">📲 Authenticator 2FA</button>
+        <button id="btn-header-dwd-info" class="btn btn-secondary btn-sm admin-only">🔑 Client ID & Scopes</button>
+        <a href="/work-document" target="_blank" class="btn btn-secondary btn-sm">📄 SOP Guide</a>
+        <button id="btn-signout" class="btn btn-secondary btn-sm">Sign Out</button>
+      </div>
+    </header>
+
+    <!-- Role Context Banner -->
+    <div id="role-context-banner" class="role-banner hidden">
+      <div id="role-context-text">Role Information</div>
+      <span id="role-context-badge" class="badge badge-operator">Operator</span>
+    </div>
+
+    <!-- Navigation Tabs: Dynamically Rendered by Role -->
+    <nav class="nav-tabs" id="main-nav-tabs">
+      <!-- Admin Tabs -->
+      <button class="nav-tab-btn admin-tab active" data-tab="tab-admin-sa">🔑 Service Account & DWD</button>
+      <button class="nav-tab-btn admin-tab" data-tab="tab-admin-progress">👥 Users & Migration Progress</button>
+      <button class="nav-tab-btn admin-tab" data-tab="tab-admin-imap">⚡ IMAP & Third-Party Sync</button>
+      <button class="nav-tab-btn admin-tab" data-tab="tab-admin-chat">💬 Chat Import</button>
+
+      <!-- Operator Tabs (Wizard, Queue, Pilot, IMAP, Chat) -->
+      <button class="nav-tab-btn operator-tab active" data-tab="tab-operator-wizard">🚀 User Discovery & Service Mapping</button>
+      <button class="nav-tab-btn operator-tab" data-tab="tab-operator-queue">📊 Live Progress & Queue</button>
+      <button class="nav-tab-btn operator-tab" data-tab="tab-operator-pilot">🧪 Pilot 1-User Sandbox</button>
+      <button class="nav-tab-btn operator-tab" data-tab="tab-admin-imap">⚡ IMAP & Third-Party Sync</button>
+      <button class="nav-tab-btn operator-tab" data-tab="tab-admin-chat">💬 Chat Import</button>
+    </nav>
+
+
+    <!-- =======================================================================
+         ADMIN TAB 1: SERVICE ACCOUNT & DOMAIN-WIDE DELEGATION
+         ======================================================================= -->
+    <section id="tab-admin-sa" class="tab-pane admin-pane">
+      <!-- Domain Configuration Card -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>🌐 Tenant Domain Setup</h2>
+            <p>Set primary source and destination domains for Domain-Wide Delegation authorization.</p>
+          </div>
+          <button id="btn-save-domains" class="btn btn-primary btn-sm">💾 Save Domains</button>
+        </div>
+        <div class="domain-inputs-grid">
+          <div class="domain-field">
+            <label>Source Domain (Tenant A)</label>
+            <input type="text" id="input-source-domain" placeholder="primarydomain.com">
+          </div>
+          <div class="domain-field">
+            <label>Destination Domain (Tenant B)</label>
+            <input type="text" id="input-dest-domain" placeholder="justanydomain.com">
+          </div>
+          <div class="domain-field">
+            <label>Holding Domain (Optional)</label>
+            <input type="text" id="input-holding-domain" placeholder="thirddomain.com">
+          </div>
+          <div>
+            <button id="btn-refresh-domains" class="btn btn-secondary btn-sm" style="height: 38px;">Reset</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Service Account Connector Card -->
+      <div class="card" id="sa-connector-card">
+        <!-- Missing Key View -->
+        <div id="sa-missing-view">
+          <div class="card-header">
+            <div>
+              <h2 style="color: var(--warning);">🔑 Connect Google Service Account</h2>
+              <p>Upload your Google Cloud Service Account JSON key to authorize migration across both tenants.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <input type="file" id="sa-file-input" accept=".json" style="display: none;">
+              <button id="btn-trigger-upload" class="btn btn-primary btn-sm">📁 Upload JSON Key</button>
+              <button id="btn-trigger-paste" class="btn btn-secondary btn-sm">📋 Paste JSON</button>
+            </div>
+          </div>
+          <div class="sa-drop-zone" id="sa-drop-zone">
+            <p style="font-size: 14px; font-weight: 600; color: var(--text-primary);">Drag & Drop your Service Account JSON file here</p>
+            <p style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">Created in any Google Cloud account. A single Client ID authorizes both Workspace tenants.</p>
+          </div>
+        </div>
+
+        <!-- Configured Key View -->
+        <div id="sa-configured-view" class="hidden">
+          <div class="card-header">
+            <div>
+              <h2 style="color: var(--success);">
+                ✅ Service Account Connected: <span id="sa-active-email" style="font-size: 13px; color: var(--text-secondary); font-weight: 500;"></span>
+              </h2>
+              <p>Add this single Client ID to Domain-Wide Delegation in <strong>BOTH</strong> Google Workspace Admin consoles.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="btn-reupload-key" class="btn btn-secondary btn-sm">Change Key</button>
+              <button id="btn-verify-dwd" class="btn btn-success btn-sm">⚡ Verify DWD</button>
+            </div>
+          </div>
+
+          <div class="sa-configured-grid">
+            <div class="info-box">
+              <div class="info-label">Domain-Wide Delegation Client ID</div>
+              <div class="info-value-mono" id="sa-client-id-val">Loading...</div>
+              <button id="btn-copy-client-id" class="btn btn-secondary btn-sm" style="margin-top: 8px; width: 100%;">
+                📋 Copy Client ID
+              </button>
+            </div>
+
+            <div class="info-box">
+              <div class="info-label">OAuth Scopes (Paste exactly in both Admin Consoles)</div>
+              <div class="info-value-mono" id="sa-scopes-val" style="font-size: 11px; max-height: 48px; overflow-y: auto;">
+                Loading...
+              </div>
+              <button id="btn-copy-scopes" class="btn btn-secondary btn-sm" style="margin-top: 8px; width: 100%;">
+                📋 Copy All Scopes
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SMTP Email Service Configuration Card -->
+      <div class="card" id="smtp-config-card">
+        <div class="card-header">
+          <div>
+            <h2>✉️ SMTP Email Service Setup</h2>
+            <p>Configure outgoing email delivery for Magic Sign-In Links and automatic <strong>Progress Milestone Notifications (sent every 10% and full audit report at 100%)</strong>.</p>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="btn-test-milestone" class="btn btn-secondary btn-sm" title="Dispatch a sample 50% or 100% progress email to verify milestone formatting">📊 Test Milestone Email</button>
+            <button id="btn-test-smtp" class="btn btn-secondary btn-sm">🧪 Send Test Email</button>
+            <button id="btn-save-smtp" class="btn btn-primary btn-sm">💾 Save SMTP Settings</button>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 12px;">
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">SMTP Host</label>
+            <input type="text" id="input-smtp-host" placeholder="smtp.gmail.com or mail.domain.com" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">SMTP Port</label>
+            <input type="number" id="input-smtp-port" placeholder="587" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">SMTP Username / Email</label>
+            <input type="text" id="input-smtp-user" placeholder="user@domain.com" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">SMTP Password / App Password</label>
+            <input type="password" id="input-smtp-pass" placeholder="••••••••••••" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">From Email Address</label>
+            <input type="email" id="input-smtp-from" placeholder="noreply@domain.com" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div style="display: flex; align-items: flex-end; padding-bottom: 8px;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; cursor: pointer;">
+              <input type="checkbox" id="input-smtp-tls" checked style="width: 16px; height: 16px;">
+              <span>Enable STARTTLS (Port 587)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="smtp-status-alert" class="hidden" style="padding: 10px 14px; border-radius: var(--radius-sm); font-size: 12px; margin-top: 10px;"></div>
+      </div>
+    </section>
+
+
+    <!-- =======================================================================
+         ADMIN TAB 2: USERS & MIGRATION PROGRESS
+         ======================================================================= -->
+    <section id="tab-admin-progress" class="tab-pane admin-pane hidden">
+      <!-- High-Level Summary Stats -->
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 20px;">
+        <div class="card" style="margin-bottom: 0; padding: 16px;">
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Total Accounts</div>
+          <div style="font-size: 28px; font-weight: 700; color: var(--text-primary); margin-top: 4px;" id="stat-total-users">0</div>
+        </div>
+        <div class="card" style="margin-bottom: 0; padding: 16px;">
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Gmail Messages</div>
+          <div style="font-size: 28px; font-weight: 700; color: var(--primary); margin-top: 4px;" id="stat-total-emails">0</div>
+        </div>
+        <div class="card" style="margin-bottom: 0; padding: 16px;">
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Google Drive Files</div>
+          <div style="font-size: 28px; font-weight: 700; color: var(--success); margin-top: 4px;" id="stat-total-drive">0</div>
+        </div>
+        <div class="card" style="margin-bottom: 0; padding: 16px;">
+          <div style="font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Contacts & Calendar</div>
+          <div style="font-size: 28px; font-weight: 700; color: var(--warning); margin-top: 4px;" id="stat-total-contacts-cal">0</div>
+        </div>
+      </div>
+
+      <!-- Overall Migration Execution Progress Bar -->
+      <div class="card" style="margin-bottom: 20px; padding: 18px 20px; border-left: 4px solid var(--primary);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div>
+            <span style="font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <span>📊</span> Overall Migration Execution Progress
+            </span>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;" id="admin-overall-progress-text">
+              0 of 0 accounts successfully migrated (0% complete)
+            </div>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 22px; font-weight: 800; color: var(--primary);" id="admin-overall-progress-percent">0%</div>
+            <div style="font-size: 11px; font-weight: 600; color: #64748b;" id="admin-overall-data-percent">0% data copied</div>
+          </div>
+        </div>
+        <div style="width: 100%; height: 12px; background: #e2e8f0; border-radius: 999px; overflow: hidden; position: relative;">
+          <div id="admin-overall-progress-bar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #10b981); border-radius: 999px; transition: width 0.5s ease;"></div>
+        </div>
+
+        <!-- Engine Idle Alert Banner -->
+        <div id="admin-engine-idle-banner" class="hidden" style="margin-top: 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px 14px; font-size: 12px; color: #92400e; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <strong>⏸️ Migration Engine is Idle / Interrupted:</strong> Accounts have remaining data waiting to be transferred.
+          </div>
+          <button class="btn btn-success btn-sm btn-action-resume" style="padding: 4px 12px; font-weight: 700;">▶️ Resume Migration Now</button>
+        </div>
+
+        <!-- Live Data Volume & Service Metrics Summary -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed #e2e8f0;">
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">💾 Data Transferred</div>
+            <div style="font-size: 20px; font-weight: 800; color: #2563eb; margin-top: 3px;" id="admin-total-data-migrated">0 B</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-data-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">✉️ Emails</div>
+            <div style="font-size: 20px; font-weight: 800; color: #ea4335; margin-top: 3px;" id="admin-total-emails-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-emails-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📁 Drive Files</div>
+            <div style="font-size: 20px; font-weight: 800; color: #059669; margin-top: 3px;" id="admin-total-files-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-files-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">👥 Contacts</div>
+            <div style="font-size: 20px; font-weight: 800; color: #d97706; margin-top: 3px;" id="admin-total-contacts-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-contacts-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📅 Calendar Events</div>
+            <div style="font-size: 20px; font-weight: 800; color: #7c3aed; margin-top: 3px;" id="admin-total-calendar-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-calendar-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📊 Total Items</div>
+            <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 3px;" id="admin-total-items-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="admin-total-accounts-remaining">-- accounts left</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Real-Time Activity Terminal Stream (Collapsible) -->
+      <div id="admin-terminal-card" class="card terminal-card" style="margin-bottom: 20px; padding: 0; background: #0f172a; color: #f8fafc; border-radius: 8px; overflow: hidden; border: 1px solid #1e293b;">
+        <div class="terminal-header" onclick="toggleTerminalCollapse('admin')" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; cursor: pointer; user-select: none; background: #1e293b; border-bottom: 1px solid #334155;">
+          <span style="font-size: 12px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
+            <span class="sync-dot live-pulse" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; display: inline-block;"></span>
+            📡 Real-Time Migration Activity Terminal
+            <span id="admin-active-threads-count" style="font-size: 11px; font-weight: 600; color: #a5f3fc; background: #0f172a; padding: 1px 8px; border-radius: 999px; margin-left: 6px;">0 active threads</span>
+          </span>
+          <div style="font-size: 11.5px; color: #94a3b8; display: flex; align-items: center; gap: 6px; font-weight: 600;">
+            <span id="admin-terminal-toggle-text">Collapse</span>
+            <span id="admin-terminal-toggle-icon">▾</span>
+          </div>
+        </div>
+        <div id="admin-terminal-content-box">
+          <div id="admin-live-terminal" style="font-family: monospace; font-size: 11px; line-height: 1.5; color: #94a3b8; max-height: 115px; overflow-y: auto; white-space: pre-wrap; background: #020617; padding: 10px 14px;">
+            Initializing real-time migration stream...
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual View Switcher & Active Filter Bar -->
+      <div class="view-switch-bar" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+        <div style="display: inline-flex; background: #e2e8f0; padding: 3px; border-radius: 8px;">
+          <button id="admin-view-tab-accounts" class="view-switch-btn active" onclick="switchQueueView('admin', 'accounts')">
+            👥 Accounts Queue (<span class="admin-accounts-total-pill">--</span>)
+          </button>
+          <button id="admin-view-tab-domains" class="view-switch-btn" onclick="switchQueueView('admin', 'domains')">
+            🌐 Domain Directory (<span class="admin-domains-total-pill">--</span>)
+          </button>
+        </div>
+
+        <div id="admin-active-domain-filter-indicator" style="display: none; align-items: center; gap: 8px; font-size: 11.5px; background: #eff6ff; border: 1px solid #bfdbfe; padding: 4px 12px; border-radius: 999px;">
+          <span style="color: #1e40af; font-weight: 600;">🌐 Domain Filter: <strong id="admin-active-domain-name">ALL</strong></span>
+          <button class="btn btn-secondary btn-sm" onclick="runDomainResume(currentDomainFilter)" style="padding: 1px 7px; font-size: 10.5px; height: 22px;">▶️ Resume</button>
+          <button class="btn btn-secondary btn-sm" onclick="openDeltaModal(currentDomainFilter)" style="padding: 1px 7px; font-size: 10.5px; height: 22px; color: #1e40af; background: #fff;">⚡ Delta</button>
+          <button class="btn btn-outline-danger btn-sm" onclick="confirmDeleteCompletedDomain('admin', currentDomainFilter)" style="padding: 1px 6px; font-size: 10.5px; height: 22px;">🗑️ Clean</button>
+          <span style="cursor: pointer; color: #ef4444; font-weight: 700; font-size: 13px; margin-left: 4px;" onclick="onDomainFilterChange('ALL')" title="Show All Accounts">✕</span>
+        </div>
+      </div>
+
+      <!-- Main Data Card: Dual-View Container -->
+      <div class="table-card">
+        <!-- 1. Accounts Queue Sub-View -->
+        <div id="admin-accounts-view-container">
+          <div class="table-header" style="padding: 12px 18px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h2 style="margin: 0; font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                <span>📋</span> All User Accounts & Live Progress
+              </h2>
+              <span id="admin-engine-status-badge" class="badge" style="background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; font-weight: 600;">Engine: Checking...</span>
+              <span class="live-sync-indicator" style="font-size: 11px; color: #059669; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px;">
+                <span class="sync-dot live-pulse" style="width: 6px; height: 6px; border-radius: 50%; background: #059669; display: inline-block;"></span>
+                Live &bull; Synced <span class="sync-last-time">just now</span>
+              </span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div style="position: relative; display: flex; align-items: center;">
+                <span style="position: absolute; left: 9px; font-size: 12px; color: #94a3b8; pointer-events: none;">🔍</span>
+                <input type="text" id="admin-user-search-input" class="table-search" placeholder="Filter accounts..." style="padding-left: 28px; width: 175px; height: 32px; font-size: 12px; border-radius: 6px;">
+              </div>
+              <button id="btn-admin-resume" class="btn btn-action-resume btn-sm" title="Resume migration for all remaining accounts" style="display: inline-flex; align-items: center; gap: 5px;">
+                ▶️ Resume Migration
+              </button>
+              <button id="btn-admin-delta" class="btn btn-secondary btn-sm" title="Incremental catch-up for newly arrived or missed items with zero duplicates" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #1e40af; background: #eff6ff; border-color: #bfdbfe; height: 32px;">
+                ⚡ Delta Catch-Up
+              </button>
+              <button id="btn-admin-pause" class="btn btn-secondary btn-sm btn-action-pause" title="Pause migration workers" style="display: inline-flex; align-items: center; gap: 4px; height: 32px;">
+                ⏸️ Pause
+              </button>
+              <button id="btn-admin-refresh" class="btn btn-primary btn-sm" title="Refresh real-time progress from database" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; height: 32px;">
+                <span class="refresh-icon">🔄</span> Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Secondary Utility & Quick Filters Toolbar -->
+          <div class="table-toolbar-secondary">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div class="filter-chip-group">
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">Status:</span>
+                <button class="filter-chip active" data-filter="ALL" onclick="setStatusFilter('ALL')">All Accounts</button>
+                <button class="filter-chip" data-filter="ACTIVE" onclick="setStatusFilter('ACTIVE')">Active Transferring</button>
+                <button class="filter-chip" data-filter="PENDING" onclick="setStatusFilter('PENDING')">Pending / Partial</button>
+                <button class="filter-chip" data-filter="COMPLETED" onclick="setStatusFilter('COMPLETED')">Completed</button>
+                <button class="filter-chip" data-filter="FAILED" onclick="setStatusFilter('FAILED')">Failed</button>
+              </div>
+
+              <!-- Domain Dropdown & Delete Completed Domain Option -->
+              <div style="display: flex; align-items: center; gap: 6px; border-left: 1px solid #cbd5e1; padding-left: 10px;">
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">Domain:</span>
+                <select id="admin-domain-select" class="form-select form-select-sm" onchange="onDomainFilterChange(this.value)" style="height: 28px; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font-weight: 600; min-width: 140px; color: #0f172a;">
+                  <option value="ALL">All Domains</option>
+                </select>
+                <button id="btn-admin-delete-completed-domain" class="btn btn-outline-danger btn-sm" onclick="confirmDeleteCompletedDomain('admin')" title="Delete completed and inactive accounts for the selected domain" style="height: 28px; font-size: 11px; padding: 2px 8px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;">
+                  🗑️ Delete Inactive / Done
+                </button>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <button id="btn-admin-scan-source" class="btn btn-secondary btn-sm" title="Scan source data size & objects to compute exact remaining work" style="font-size: 11px; padding: 3px 8px; height: 28px;">🔍 Scan Sizes</button>
+              <button id="btn-admin-view-logs" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 3px 8px; height: 28px;">📜 Item Logs</button>
+              <button id="btn-admin-table-retry" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 3px 8px; height: 28px;">🔄 Retry Failed</button>
+              <a href="/api/report" class="btn btn-secondary btn-sm" download style="font-size: 11px; padding: 3px 8px; height: 28px; display: inline-flex; align-items: center; gap: 4px;">📥 Export CSV</a>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source User</th>
+                  <th>Destination User</th>
+                  <th>Overall Status</th>
+                  <th>Mail</th>
+                  <th>Drive</th>
+                  <th>Contacts</th>
+                  <th>Calendar</th>
+                  <th style="text-align: right; width: 115px;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="admin-user-table-body">
+                <tr>
+                  <td colspan="8" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                    Loading migration accounts...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. Domain Directory Sub-View (Scalable for 100+ Domains) -->
+        <div id="admin-domains-view-container" class="hidden">
+          <div class="table-header" style="padding: 12px 18px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h2 style="margin: 0; font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                <span>🌐</span> Source Domain Directory & Health
+              </h2>
+              <span class="live-sync-indicator" style="font-size: 11px; color: #059669; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px;">
+                <span class="sync-dot live-pulse" style="width: 6px; height: 6px; border-radius: 50%; background: #059669; display: inline-block;"></span>
+                Live &bull; Synced <span class="sync-last-time">just now</span>
+              </span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div style="position: relative; display: flex; align-items: center;">
+                <span style="position: absolute; left: 9px; font-size: 12px; color: #94a3b8; pointer-events: none;">🔍</span>
+                <input type="text" id="admin-domain-search-input" class="table-search" placeholder="Search 100+ domains..." oninput="renderDomainDirectoryTable('admin')" style="padding-left: 28px; width: 195px; height: 32px; font-size: 12px; border-radius: 6px;">
+              </div>
+              <button class="btn btn-action-resume btn-sm" onclick="runDomainResume('ALL')" title="Resume all remaining migration jobs across all domains" style="display: inline-flex; align-items: center; gap: 5px;">
+                ▶️ Resume All Domains
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="openDeltaModal('ALL')" title="Delta catch-up across all domains" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #1e40af; background: #eff6ff; border-color: #bfdbfe; height: 32px;">
+                ⚡ Delta All
+              </button>
+              <button class="btn btn-primary btn-sm" onclick="manualRefreshProgress()" title="Refresh live progress" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; height: 32px;">
+                <span class="refresh-icon">🔄</span> Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Domain Directory Quick Status Filter Chips -->
+          <div class="table-toolbar-secondary">
+            <div class="filter-chip-group">
+              <span style="font-size: 11px; font-weight: 600; color: #64748b;">Filter Domains:</span>
+              <button class="filter-chip active" data-domain-filter="ALL" onclick="setDomainDirectoryFilter('admin', 'ALL')">All Domains</button>
+              <button class="filter-chip" data-domain-filter="ACTIVE" onclick="setDomainDirectoryFilter('admin', 'ACTIVE')">Transferring</button>
+              <button class="filter-chip" data-domain-filter="COMPLETED" onclick="setDomainDirectoryFilter('admin', 'COMPLETED')">Completed (100%)</button>
+              <button class="filter-chip" data-domain-filter="PENDING" onclick="setDomainDirectoryFilter('admin', 'PENDING')">In Progress / Pending</button>
+              <button class="filter-chip" data-domain-filter="ERRORS" onclick="setDomainDirectoryFilter('admin', 'ERRORS')">Has Errors</button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="domain-directory-table">
+              <thead>
+                <tr>
+                  <th>Source Domain</th>
+                  <th>Accounts</th>
+                  <th>Progress & Completion</th>
+                  <th>Transfer Breakdown</th>
+                  <th>Status</th>
+                  <th style="text-align: right; width: 230px;">Domain Actions</th>
+                </tr>
+              </thead>
+              <tbody id="admin-domains-table-body">
+                <tr>
+                  <td colspan="6" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                    Loading domain directory...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Team Operators Token Management -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>👥 Operator Access & Passwordless Tokens</h2>
+            <p>Share direct Magic Links with remote operators so they can run migrations without passwords.</p>
+          </div>
+          <button id="btn-refresh-team" class="btn btn-secondary btn-sm">🔄 Refresh List</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Email</th>
+              <th>Role</th>
+              <th>Access Token</th>
+              <th>Last Sign In</th>
+              <th>Share Action</th>
+            </tr>
+          </thead>
+          <tbody id="team-table-body">
+            <tr>
+              <td colspan="6" style="text-align: center; color: var(--text-dim); padding: 20px;">
+                Loading operators...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+
+    <!-- =======================================================================
+         IMAP & THIRD-PARTY MIGRATION TAB (Powered by imapsync)
+         ======================================================================= -->
+    <section id="tab-admin-imap" class="tab-pane hidden">
+      <!-- Overview Header Card -->
+      <div class="card" style="margin-bottom: 20px; border-left: 4px solid #3b82f6;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+          <div>
+            <h2 style="margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px;">
+              ⚡ Universal IMAP & Third-Party Sync
+              <span id="imap-binary-badge" class="badge badge-success" style="font-size: 11px; padding: 3px 8px;">🟢 imapsync Engine Ready</span>
+            </h2>
+            <p style="margin: 4px 0 0; color: var(--text-muted); font-size: 13px;">
+              Direct mailbox-to-mailbox transfer for cPanel, Microsoft 365, Zoho, Zimbra, Postfix/Dovecot, Yahoo, GoDaddy, and Google Workspace.
+            </p>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <button id="btn-imap-refresh-jobs" class="btn btn-outline btn-sm" onclick="loadImapJobs()">🔄 Refresh Jobs</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Provider Quick-Preset Bar -->
+      <div class="card" style="margin-bottom: 20px; padding: 14px 18px; background: #f8fafc; border: 1px dashed #cbd5e1;">
+        <div style="font-size: 12px; font-weight: 700; color: #475569; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.5px;">
+          ⚡ Quick Provider Presets (Click to autofill server settings)
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;" id="imap-presets-container">
+          <!-- Populated by JS -->
+        </div>
+        <div id="imap-preset-note" style="margin-top: 10px; font-size: 12px; color: #0369a1; background: #e0f2fe; padding: 8px 12px; border-radius: 6px; display: none;"></div>
+      </div>
+
+      <!-- Sync Setup Card: Source & Destination Form -->
+      <div class="card" style="margin-bottom: 20px;">
+        <div class="card-header" style="border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 16px;">
+          <h3 style="margin: 0; font-size: 15px;">Single Account IMAP Migration</h3>
+          <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">Transfer all emails, nested folders, read/unread flags, and attachments.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px;">
+          <!-- Source Box -->
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <strong style="color: #1e293b; font-size: 14px; display: flex; align-items: center; gap: 6px;">
+                📤 Source Mailbox (Old Server)
+              </strong>
+              <span id="source-imap-check-badge" class="badge" style="display: none; font-size: 11px;"></span>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;">
+                <div>
+                  <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">IMAP Host</label>
+                  <input type="text" id="imap-src-host" placeholder="e.g. mail.domain.com or outlook.office365.com" style="width: 100%;">
+                </div>
+                <div>
+                  <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Port</label>
+                  <input type="number" id="imap-src-port" value="993" style="width: 100%;">
+                </div>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input type="checkbox" id="imap-src-ssl" checked style="cursor: pointer;">
+                <label for="imap-src-ssl" style="font-size: 12px; color: #475569; cursor: pointer;">Use SSL/TLS (Default Port 993)</label>
+              </div>
+
+              <div>
+                <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Email Address / Username</label>
+                <input type="email" id="imap-src-user" placeholder="user@source-domain.com" style="width: 100%;">
+              </div>
+
+              <div>
+                <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Password / App Password</label>
+                <input type="password" id="imap-src-pass" placeholder="••••••••••••" style="width: 100%;">
+              </div>
+
+              <div style="margin-top: 6px;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="testSingleImapConnection('src')" style="width: 100%;">
+                  🔌 Test Source Connection
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Destination Box -->
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <strong style="color: #1e293b; font-size: 14px; display: flex; align-items: center; gap: 6px;">
+                📥 Destination Mailbox (New Server)
+              </strong>
+              <span id="target-imap-check-badge" class="badge" style="display: none; font-size: 11px;"></span>
+            </div>
+
+            <!-- Destination Mode Selector -->
+            <div style="margin-bottom: 12px; padding: 8px 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px;">
+              <div style="font-size: 11px; font-weight: 700; color: #166534; text-transform: uppercase; margin-bottom: 5px; letter-spacing: 0.3px;">
+                Destination Mode:
+              </div>
+              <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #15803d; cursor: pointer;">
+                  <input type="radio" name="imap-dst-type" id="imap-dst-type-google" value="google" checked onchange="toggleImapDstType()">
+                  🟢 Google Workspace (Service Account - No Password Needed)
+                </label>
+                <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: #334155; cursor: pointer;">
+                  <input type="radio" name="imap-dst-type" id="imap-dst-type-custom" value="custom" onchange="toggleImapDstType()">
+                  Standard IMAP / Password
+                </label>
+              </div>
+            </div>
+
+            <div style="display: flex; flex-direction: column; gap: 10px;">
+              <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 10px;">
+                <div>
+                  <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">IMAP Host</label>
+                  <input type="text" id="imap-dst-host" value="imap.gmail.com" placeholder="e.g. imap.gmail.com" style="width: 100%;">
+                </div>
+                <div>
+                  <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Port</label>
+                  <input type="number" id="imap-dst-port" value="993" style="width: 100%;">
+                </div>
+              </div>
+
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input type="checkbox" id="imap-dst-ssl" checked style="cursor: pointer;">
+                <label for="imap-dst-ssl" style="font-size: 12px; color: #475569; cursor: pointer;">Use SSL/TLS (Default Port 993)</label>
+              </div>
+
+              <div>
+                <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Email Address / Username</label>
+                <input type="email" id="imap-dst-user" placeholder="user@target-domain.com" style="width: 100%;">
+              </div>
+
+              <!-- Google Service Account Notice (shown when Google Workspace mode is active) -->
+              <div id="imap-dst-sa-badge" style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 10px 12px; font-size: 12px; color: #1e40af; display: flex; align-items: center; gap: 8px;">
+                <span style="font-size: 16px;">🔑</span>
+                <div>
+                  <strong>Authenticated via Google Service Account (XOAUTH2)</strong>
+                  <div style="font-size: 11px; color: #3b82f6;">Domain-Wide Delegation handles access automatically. No destination password or app password is required!</div>
+                </div>
+              </div>
+
+              <!-- Standard Password Input (shown when Custom IMAP mode is active) -->
+              <div id="imap-dst-pass-group" style="display: none;">
+                <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Password / App Password</label>
+                <input type="password" id="imap-dst-pass" placeholder="••••••••••••" style="width: 100%;">
+              </div>
+
+              <div style="margin-top: 6px;">
+                <button type="button" id="btn-test-dst-imap" class="btn btn-outline btn-sm" onclick="testSingleImapConnection('dst')" style="width: 100%;">
+                  🔌 Test Destination Connection
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sync Options & Filters -->
+        <div style="margin-top: 18px; padding-top: 14px; border-top: 1px dashed #e2e8f0;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: center;">
+            <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+              <input type="checkbox" id="imap-opt-dry-run">
+              <span><strong>Dry-Run Mode</strong> (Simulate sync without writing messages)</span>
+            </label>
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 2px;">Subfolder Destination (Optional)</label>
+              <input type="text" id="imap-opt-subfolder" placeholder="e.g. ImportedMail (leave blank for root)" style="width: 100%; font-size: 12px;">
+            </div>
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 2px;">Exclude Folders (Regex)</label>
+              <input type="text" id="imap-opt-exclude" placeholder="e.g. Spam|Trash|Junk" style="width: 100%; font-size: 12px;">
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap;">
+          <button id="btn-imap-test-both" class="btn btn-secondary" onclick="testBothImapConnections()">
+            🔌 Test Both Connections
+          </button>
+          <button id="btn-imap-start-sync" class="btn btn-primary" onclick="startSingleImapSync()" style="font-weight: 700; padding: 10px 22px;">
+            🚀 Start IMAP Sync
+          </button>
+        </div>
+      </div>
+
+      <!-- Batch CSV IMAP Migration Card -->
+      <div class="card" style="margin-bottom: 20px;">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+          <div>
+            <h3 style="margin: 0; font-size: 15px;">📁 Bulk IMAP Migration (CSV Mapping)</h3>
+            <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">
+              Migrate multiple mailboxes in batch. CSV format: <code>source_user,source_pass,target_user,target_pass,[source_host],[target_host]</code>
+            </p>
+            <div style="margin-top: 6px; font-size: 12px; color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 4px 8px; border-radius: 4px; display: inline-block;">
+              💡 <strong>Google Workspace Destination:</strong> When destination is Google Workspace (<code>imap.gmail.com</code>), you can leave <code>target_pass</code> completely empty! The engine authenticates via Google Service Account automatically.
+            </div>
+          </div>
+          <div style="display: flex; gap: 8px;">
+            <a href="data:text/csv;charset=utf-8,source_user,source_pass,target_user,target_pass,source_host,target_host%0Auser1@olddomain.com,pass123,user1@google-domain.com,,mail.olddomain.com,imap.gmail.com" download="imap_to_google_template.csv" class="btn btn-outline btn-sm">
+              📥 Google Target Template
+            </a>
+            <a href="data:text/csv;charset=utf-8,source_user,source_pass,target_user,target_pass,source_host,target_host%0Auser1@olddomain.com,pass123,user1@newdomain.com,pass456,mail.olddomain.com,mail.newdomain.com" download="imap_standard_template.csv" class="btn btn-outline btn-sm">
+              📥 Standard IMAP Template
+            </a>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-top: 10px; align-items: flex-end;">
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Select CSV File</label>
+            <input type="file" id="imap-batch-file" accept=".csv" style="width: 100%;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Default Source Host (if blank in CSV)</label>
+            <input type="text" id="imap-batch-default-src-host" placeholder="e.g. mail.olddomain.com" style="width: 100%;">
+          </div>
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 3px;">Default Target Host (if blank in CSV)</label>
+            <input type="text" id="imap-batch-default-dst-host" placeholder="e.g. imap.gmail.com" style="width: 100%;">
+          </div>
+          <div>
+            <button id="btn-imap-upload-batch" class="btn btn-primary" onclick="uploadBatchImapCsv()" style="width: 100%;">
+              ⚡ Upload & Start Batch Sync
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Jobs & History Table -->
+      <div class="card">
+        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <div>
+            <h3 style="margin: 0; font-size: 15px;">📊 IMAP Sync Jobs & Status</h3>
+            <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">Real-time status and logs of IMAP mailbox transfer tasks.</p>
+          </div>
+          <span id="imap-jobs-count-badge" class="badge badge-info">0 Jobs</span>
+        </div>
+
+        <div style="overflow-x: auto;">
+          <table class="table" style="width: 100%; border-collapse: collapse;">
+            <thead>
+              <tr style="background: #f8fafc; border-bottom: 2px solid #e2e8f0; text-align: left; font-size: 12px; color: #64748b;">
+                <th style="padding: 10px;">ID</th>
+                <th style="padding: 10px;">Source Mailbox</th>
+                <th style="padding: 10px;">Target Mailbox</th>
+                <th style="padding: 10px;">Status</th>
+                <th style="padding: 10px;">Progress</th>
+                <th style="padding: 10px;">Errors</th>
+                <th style="padding: 10px;">Started</th>
+                <th style="padding: 10px; text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="imap-jobs-table-body">
+              <tr>
+                <td colspan="8" style="text-align: center; padding: 24px; color: var(--text-muted);">
+                  No IMAP sync jobs yet. Configure above to start.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- IMAP Real-Time Log Modal -->
+    <div id="imap-log-modal" class="modal hidden" style="position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 10000;">
+      <div style="background: #0f172a; color: #f8fafc; width: 92%; max-width: 950px; height: 80vh; border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);">
+        <div style="padding: 12px 18px; background: #1e293b; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #334155;">
+          <div style="font-size: 14px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
+            <span>💻 imapsync Live Console Output</span>
+            <span id="imap-modal-job-id" class="badge badge-info" style="font-size: 11px;">Job #--</span>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <button class="btn btn-outline btn-sm" onclick="refreshCurrentImapLog()" style="padding: 3px 10px; color: #cbd5e1; border-color: #475569;">🔄 Refresh</button>
+            <button class="btn btn-secondary btn-sm" onclick="closeImapLogModal()" style="padding: 3px 10px;">✕ Close</button>
+          </div>
+        </div>
+        <div id="imap-modal-terminal" style="flex: 1; padding: 14px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.5; overflow-y: auto; white-space: pre-wrap; background: #020617; color: #e2e8f0;">
+          Loading terminal logs...
+        </div>
+      </div>
+    </div>
+
+
+    <!-- =======================================================================
+         GOOGLE CHAT IMPORT ENGINE (Import Mode Spaces & Historical Messages)
+         ======================================================================= -->
+    <section id="tab-admin-chat" class="tab-pane hidden">
+      <div class="card" style="margin-bottom: 18px; border-left: 4px solid #0284c7;">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h2 style="font-size: 16px; margin: 0; display: flex; align-items: center; gap: 8px;">
+              <span>💬</span> Google Chat Historical Import Engine
+              <span class="badge" style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-size: 11px;">Import Mode API (chat.import)</span>
+            </h2>
+            <p style="font-size: 12px; color: var(--text-muted); margin: 4px 0 0 0;">
+              Uses <code style="background: #f1f5f9; padding: 1px 5px; border-radius: 4px;">https://www.googleapis.com/auth/chat.import</code> via Domain-Wide Delegation to create Import Mode Spaces, inject historical messages with original timestamps &amp; sender impersonation, migrate memberships/threads, and finalize with <code>completeImport</code>.
+            </p>
+          </div>
+          <button id="btn-refresh-chat-spaces" class="btn btn-secondary btn-sm">🔄 Refresh Spaces</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: flex-end; background: #f8fafc; padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--border);">
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px;">Target Workspace User Email (Tests chat.import DWD)</label>
+            <input type="email" id="chat-test-target" placeholder="e.g. alice@newdomain.com" style="width: 100%; padding: 7px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px;">Source Workspace User Email (Optional read test)</label>
+            <input type="email" id="chat-test-source" placeholder="e.g. alice@olddomain.com" style="width: 100%; padding: 7px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+          </div>
+          <button id="btn-test-chat-import" class="btn btn-success btn-sm" style="height: 34px;">⚡ Test chat.import Auth</button>
+        </div>
+        <div id="chat-test-result" class="hidden" style="margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12px;"></div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; margin-bottom: 18px;">
+        <!-- Panel A: Google Workspace -> Google Workspace Chat Migration -->
+        <div class="card" style="margin-bottom: 0;">
+          <div class="card-header" style="margin-bottom: 12px;">
+            <div>
+              <h3 style="margin: 0; font-size: 14px;">🔄 Google-to-Google Chat Migration</h3>
+              <p style="margin: 3px 0 0 0; font-size: 12px; color: var(--text-muted);">Read Spaces, Group Chats, DMs &amp; attachments from Source User and inject into Destination via <code>chat.import</code>.</p>
+            </div>
+          </div>
+          <div style="display: grid; gap: 10px;">
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Source User Email</label>
+              <input type="email" id="chat-mig-source" placeholder="user@source-domain.com" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+            </div>
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Destination User Email</label>
+              <input type="email" id="chat-mig-target" placeholder="user@target-domain.com" style="width: 100%; padding: 8px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+            </div>
+            <button id="btn-start-chat-user-migrate" class="btn btn-primary" style="margin-top: 4px;">🚀 Migrate User's Spaces &amp; Messages</button>
+          </div>
+        </div>
+
+        <!-- Panel B: Direct Historical JSON / Export Injection -->
+        <div class="card" style="margin-bottom: 0;">
+          <div class="card-header" style="margin-bottom: 12px;">
+            <div>
+              <h3 style="margin: 0; font-size: 14px;">📥 Direct Historical JSON Injector</h3>
+              <p style="margin: 3px 0 0 0; font-size: 12px; color: var(--text-muted);">Inject custom/Slack/Takeout historical Spaces, Members &amp; timestamped Messages into Import Mode.</p>
+            </div>
+            <button id="btn-load-sample-chat-json" class="btn btn-secondary btn-sm" style="font-size: 11px;">📋 Load Sample JSON</button>
+          </div>
+          <div style="display: grid; gap: 10px;">
+            <div style="display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end;">
+              <div>
+                <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Target Space Owner / Actor Email</label>
+                <input type="email" id="chat-json-actor" placeholder="owner@target-domain.com" style="width: 100%; padding: 7px 10px; font-size: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm);">
+              </div>
+              <label style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding-bottom: 7px; cursor: pointer;">
+                <input type="checkbox" id="chat-json-complete" checked> Auto <code>completeImport</code>
+              </label>
+            </div>
+            <div>
+              <label style="display: block; font-size: 11px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Upload Export File (.json) or Paste Payload Below</label>
+              <input type="file" id="chat-json-file" accept=".json,application/json" style="font-size: 12px; margin-bottom: 6px; width: 100%;">
+              <textarea id="chat-json-payload" rows="5" placeholder='{"display_name": "Engineering History", "space_type": "SPACE", "members": [...], "messages": [...]}' style="width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm);"></textarea>
+            </div>
+            <button id="btn-inject-chat-json" class="btn btn-success">⚡ Inject Historical Space &amp; Messages</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Imported Spaces Tracking Table -->
+      <div class="card">
+        <div class="card-header" style="margin-bottom: 10px;">
+          <div>
+            <h3 style="margin: 0; font-size: 15px;">📊 Google Chat Imported Spaces &amp; Import Mode Queue</h3>
+            <p style="margin: 3px 0 0 0; font-size: 12px; color: var(--text-muted);">Spaces stay hidden while in <code>IMPORTING</code> state (90-day Google window) until <code>completeImport</code> is finalized.</p>
+          </div>
+        </div>
+        <div style="overflow-x: auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Space Display Name</th>
+                <th>Target Resource</th>
+                <th>Type</th>
+                <th>Actor / User</th>
+                <th>Status</th>
+                <th>Messages</th>
+                <th>Expire / Completed</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="chat-spaces-table-body">
+              <tr>
+                <td colspan="8" style="text-align: center; color: var(--text-dim); padding: 26px;">
+                  No Chat Spaces imported yet. Use either tool above or select "Chat" in User Discovery &amp; Mapping.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         OPERATOR TAB 1: INTERACTIVE USER DISCOVERY & SERVICE MAPPING WIZARD
+         ======================================================================= -->
+    <section id="tab-operator-wizard" class="tab-pane operator-pane">
+      
+      <!-- Pre-Requisite: Domain-Wide Delegation Authorization Details -->
+      <div class="card" id="operator-dwd-card" style="margin-bottom: 20px; border-left: 4px solid var(--primary);">
+        <div class="card-header" style="margin-bottom: 12px;">
+          <div>
+            <h2 style="font-size: 15px; margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <span>🔑</span> Domain-Wide Delegation Authorization (Client ID & Scopes)
+            </h2>
+            <p style="font-size: 12px; margin: 0; color: var(--text-muted); margin-top: 3px;">
+              Authorize this Client ID and Scopes in <strong>BOTH</strong> Source & Destination Google Workspace Admin Consoles (<a href="https://admin.google.com" target="_blank" style="color: var(--primary); text-decoration: underline;">admin.google.com</a>) before migrating.
+            </p>
+          </div>
+          <button id="btn-operator-test-dwd" class="btn btn-secondary btn-sm">⚡ Verify DWD</button>
+        </div>
+
+        <div class="sa-configured-grid">
+          <div class="info-box">
+            <div class="info-label">Domain-Wide Delegation Client ID</div>
+            <div class="info-value-mono" id="operator-client-id-val">Loading...</div>
+            <button id="btn-operator-copy-client-id" class="btn btn-secondary btn-sm" style="margin-top: 8px; width: 100%;">
+              📋 Copy Client ID
+            </button>
+          </div>
+
+          <div class="info-box">
+            <div class="info-label">OAuth Scopes (Paste in both Google Admin Consoles)</div>
+            <div class="info-value-mono" id="operator-scopes-val" style="font-size: 11px; max-height: 48px; overflow-y: auto;">
+              Loading...
+            </div>
+            <button id="btn-operator-copy-scopes" class="btn btn-secondary btn-sm" style="margin-top: 8px; width: 100%;">
+              📋 Copy All Scopes
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 1: Find Source Users -->
+      <div class="wizard-step-card" id="step-1-card">
+        <div class="wizard-step-header">
+          <span class="wizard-badge">1</span>
+          <div>
+            <h2 style="font-size: 15px; margin: 0;">Find All Users from Source Domain</h2>
+            <p style="font-size: 12px; margin: 0; color: var(--text-muted);">Retrieve all employee accounts from the source Google Workspace organization.</p>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: flex-end; max-width: 800px;">
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 4px;">Source Domain</label>
+            <input type="text" id="wizard-source-domain" placeholder="e.g. source-domain.com">
+          </div>
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 4px;">Super Admin Email (for DWD)</label>
+            <input type="email" id="wizard-source-admin-email" placeholder="admin@source-domain.com">
+          </div>
+          <button id="btn-wizard-find-source" class="btn btn-primary" style="height: 38px; white-space: nowrap;">
+            ⚡ Verify DWD & Find Users
+          </button>
+        </div>
+
+        <!-- DWD Error Alert Box -->
+        <div id="source-dwd-error-box" class="hidden" style="margin-top: 14px; padding: 12px 14px; background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius-sm); font-size: 12px; color: #991b1b;">
+          <div style="font-weight: 600; margin-bottom: 4px;">⚠️ Domain-Wide Delegation Authorization Notice</div>
+          <div id="source-dwd-error-msg" style="line-height: 1.4;"></div>
+        </div>
+
+        <!-- Discovered Source Users Preview -->
+        <div id="source-users-preview" class="hidden" style="margin-top: 16px; padding: 14px; background: var(--bg-subtle); border-radius: var(--radius-sm); border: 1px solid var(--border-default);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="badge badge-success" id="source-dwd-status-badge" style="background: #dcfce7; color: #166534; font-size: 11px;">✅ DWD Verified</span>
+              <span style="font-size: 13px; font-weight: 600; color: var(--success);" id="source-users-count-badge">Found 0 Users</span>
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted);">Step 1 Complete</span>
+          </div>
+          <div id="source-users-pill-list" style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow-y: auto;"></div>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 2: Destination Accounts Check & Real-time DWD Verification -->
+      <div class="wizard-step-card hidden" id="step-2-card">
+        <div class="wizard-step-header">
+          <span class="wizard-badge">2</span>
+          <div>
+            <h2 style="font-size: 15px; margin: 0;">Verify Destination / Target Domain & Query Real-time Accounts</h2>
+            <p style="font-size: 12px; margin: 0; color: var(--text-muted);">Verify Domain-Wide Delegation in Tenant B and discover active mailboxes in real-time.</p>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: flex-end; max-width: 800px;">
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 4px;">Destination / Target Domain</label>
+            <input type="text" id="wizard-dest-domain" placeholder="e.g. target-domain.com">
+          </div>
+          <div>
+            <label style="display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 4px;">Destination Super Admin Email (for DWD)</label>
+            <input type="email" id="wizard-dest-admin-email" placeholder="admin@target-domain.com">
+          </div>
+          <button id="btn-wizard-fetch-dest" class="btn btn-primary" style="height: 38px; white-space: nowrap;">
+            ⚡ Verify Target DWD & Fetch Real-Time
+          </button>
+        </div>
+
+        <!-- DWD Dest Error Alert Box -->
+        <div id="dest-dwd-error-box" class="hidden" style="margin-top: 14px; padding: 14px; background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius-sm); font-size: 12px; color: #991b1b;">
+          <div style="font-weight: 600; font-size: 13px; margin-bottom: 6px;">⚠️ Target Domain-Wide Delegation Notice</div>
+          <div id="dest-dwd-error-msg" style="line-height: 1.5;"></div>
+          <div style="margin-top: 10px; padding: 8px 12px; background: #ffffff; border: 1px solid #fca5a5; border-radius: 4px; font-size: 11px; color: #7f1d1d;">
+            <strong>To authorize this destination domain in Google Workspace:</strong>
+            <ol style="margin: 4px 0 0 16px; padding: 0; line-height: 1.6;">
+              <li>Log in to Google Admin Console (<strong>admin.google.com</strong>) with an administrator of the destination domain.</li>
+              <li>Go to <strong>Security</strong> &rarr; <strong>Access and data control</strong> &rarr; <strong>API controls</strong> &rarr; <strong>Manage Domain-Wide Delegation</strong> &rarr; <strong>Add new</strong>.</li>
+              <li>Authorize Client ID: <code style="font-weight: 700; color: #b91c1c;">115746438807945924581</code></li>
+              <li>OAuth Scopes: <code style="font-size: 10px;">https://mail.google.com/,https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/contacts,https://www.googleapis.com/auth/contacts.other.readonly,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group</code></li>
+            </ol>
+          </div>
+        </div>
+
+        <!-- Discovered Destination Users Preview -->
+        <div id="dest-users-preview" class="hidden" style="margin-top: 16px; padding: 14px; background: var(--bg-subtle); border-radius: var(--radius-sm); border: 1px solid var(--border-default);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span class="badge badge-success" id="dest-dwd-status-badge" style="background: #dcfce7; color: #166534; font-size: 11px;">✅ Target DWD Verified</span>
+              <span style="font-size: 13px; font-weight: 600; color: var(--success);" id="dest-users-count-badge">Found 0 Users</span>
+            </div>
+            <span style="font-size: 11px; color: var(--text-muted);">Step 2 Complete</span>
+          </div>
+          <div id="dest-users-pill-list" style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow-y: auto;"></div>
+        </div>
+
+        <!-- Auto-Provision Option (If some accounts are missing) -->
+        <div id="dest-provision-card" class="hidden" style="margin-top: 14px; padding: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: var(--radius-sm);">
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <div style="font-size: 13px; font-weight: 600; color: var(--text-primary);">Need to create missing accounts or sync employee display names?</div>
+              <p style="font-size: 11px; color: var(--text-muted); margin: 2px 0 0 0;">Automatically creates missing mailboxes and synchronizes exact first & last display names from source.</p>
+            </div>
+            <div style="display: flex; gap: 8px;">
+              <button id="btn-wizard-sync-names" class="btn btn-secondary btn-sm" title="Synchronizes exact display names from source to destination Google Workspace user profiles">
+                👤 Sync Display Names
+              </button>
+              <button id="btn-wizard-auto-provision" class="btn btn-success btn-sm">
+                ⚡ Auto-Create Missing Accounts
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- WIZARD STEP 3: Interactive Mapping & Service Selection -->
+      <div class="wizard-step-card hidden" id="step-3-card">
+        <div class="wizard-step-header" style="justify-content: space-between;">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <span class="wizard-badge">3</span>
+            <div>
+              <h2 style="font-size: 15px; margin: 0;">Select Services to Migrate & Confirm User Mapping</h2>
+              <p style="font-size: 12px; margin: 0; color: var(--text-muted);">Choose exactly which Google services (Mail, Drive, Contacts, Calendar) to migrate for each user.</p>
+            </div>
+          </div>
+          <!-- Global Bulk Service Selectors -->
+          <div class="service-toggle-group">
+            <span style="font-size: 11px; font-weight: 600; color: var(--text-muted); text-transform: uppercase;">Bulk Toggles:</span>
+            <label class="service-checkbox-label">
+              <input type="checkbox" id="bulk-chk-mail" checked> ✉️ All Mail
+            </label>
+            <label class="service-checkbox-label">
+              <input type="checkbox" id="bulk-chk-drive" checked> 📁 All Drive
+            </label>
+            <label class="service-checkbox-label">
+              <input type="checkbox" id="bulk-chk-contacts" checked> 👤 All Contacts
+            </label>
+            <label class="service-checkbox-label">
+              <input type="checkbox" id="bulk-chk-calendar" checked> 📅 All Calendar
+            </label>
+            <label class="service-checkbox-label" title="Requires Google Chat Import API scope (https://www.googleapis.com/auth/chat.import)">
+              <input type="checkbox" id="bulk-chk-chat"> 💬 All Chat
+            </label>
+          </div>
+        </div>
+
+        <!-- Mappings Table -->
+        <table class="mapping-table" style="margin-top: 10px;">
+          <thead>
+            <tr>
+              <th style="width: 28%;">Source Account (Domain A)</th>
+              <th style="width: 32%;">Destination Account (Domain B)</th>
+              <th style="width: 40%;">Select Services to Migrate</th>
+            </tr>
+          </thead>
+          <tbody id="wizard-mapping-table-body">
+            <tr>
+              <td colspan="3" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                Complete Step 1 and Step 2 above to view interactive account mapping.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- Start Migration CTA -->
+        <div style="margin-top: 20px; display: flex; justify-content: flex-end; gap: 12px;">
+          <button id="btn-save-mapping-only" class="btn btn-secondary btn-lg">
+            💾 Save Mapping Only
+          </button>
+          <button id="btn-start-mapped-migration" class="btn btn-success btn-lg">
+            🚀 Start Migration for Selected Services →
+          </button>
+        </div>
+      </div>
+
+    </section>
+
+
+    <!-- =======================================================================
+         OPERATOR TAB 2: LIVE QUEUE & PROGRESS
+         ======================================================================= -->
+    <section id="tab-operator-queue" class="tab-pane operator-pane hidden">
+      <!-- Operator Overall Migration Execution Progress Bar -->
+      <div class="card" style="margin-bottom: 20px; padding: 18px 20px; border-left: 4px solid var(--primary);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div>
+            <span style="font-size: 14px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
+              <span>📊</span> Migration Queue Execution Progress
+            </span>
+            <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;" id="operator-overall-progress-text">
+              0 of 0 accounts successfully migrated (0% complete)
+            </div>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-size: 22px; font-weight: 800; color: var(--primary);" id="operator-overall-progress-percent">0%</div>
+            <div style="font-size: 11px; font-weight: 600; color: #64748b;" id="operator-overall-data-percent">0% data copied</div>
+          </div>
+        </div>
+        <div style="width: 100%; height: 12px; background: #e2e8f0; border-radius: 999px; overflow: hidden; position: relative;">
+          <div id="operator-overall-progress-bar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #10b981); border-radius: 999px; transition: width 0.5s ease;"></div>
+        </div>
+
+        <!-- Engine Idle Alert Banner -->
+        <div id="operator-engine-idle-banner" class="hidden" style="margin-top: 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 10px 14px; font-size: 12px; color: #92400e; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div>
+            <strong>⏸️ Migration Engine is Idle / Interrupted:</strong> Accounts have remaining data waiting to be transferred.
+          </div>
+          <button class="btn btn-success btn-sm btn-action-resume" style="padding: 4px 12px; font-weight: 700;">▶️ Resume Migration Now</button>
+        </div>
+
+        <!-- Live Data Volume & Service Metrics Summary -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed #e2e8f0;">
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">💾 Data Transferred</div>
+            <div style="font-size: 20px; font-weight: 800; color: #2563eb; margin-top: 3px;" id="operator-total-data-migrated">0 B</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-data-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">✉️ Emails</div>
+            <div style="font-size: 20px; font-weight: 800; color: #ea4335; margin-top: 3px;" id="operator-total-emails-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-emails-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📁 Drive Files</div>
+            <div style="font-size: 20px; font-weight: 800; color: #059669; margin-top: 3px;" id="operator-total-files-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-files-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">👥 Contacts</div>
+            <div style="font-size: 20px; font-weight: 800; color: #d97706; margin-top: 3px;" id="operator-total-contacts-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-contacts-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📅 Calendar Events</div>
+            <div style="font-size: 20px; font-weight: 800; color: #7c3aed; margin-top: 3px;" id="operator-total-calendar-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-calendar-remaining">-- remaining</div>
+          </div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px;">
+            <div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">📊 Total Items</div>
+            <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 3px;" id="operator-total-items-migrated">0</div>
+            <div style="font-size: 11px; color: #64748b; margin-top: 2px;" id="operator-total-accounts-remaining">-- accounts left</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Real-Time Activity Terminal Stream (Collapsible) -->
+      <div id="operator-terminal-card" class="card terminal-card" style="margin-bottom: 20px; padding: 0; background: #0f172a; color: #f8fafc; border-radius: 8px; overflow: hidden; border: 1px solid #1e293b;">
+        <div class="terminal-header" onclick="toggleTerminalCollapse('operator')" style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; cursor: pointer; user-select: none; background: #1e293b; border-bottom: 1px solid #334155;">
+          <span style="font-size: 12px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
+            <span class="sync-dot live-pulse" style="width: 7px; height: 7px; border-radius: 50%; background: #38bdf8; display: inline-block;"></span>
+            📡 Real-Time Migration Activity Terminal
+            <span id="operator-active-threads-count" style="font-size: 11px; font-weight: 600; color: #a5f3fc; background: #0f172a; padding: 1px 8px; border-radius: 999px; margin-left: 6px;">0 active threads</span>
+          </span>
+          <div style="font-size: 11.5px; color: #94a3b8; display: flex; align-items: center; gap: 6px; font-weight: 600;">
+            <span id="operator-terminal-toggle-text">Collapse</span>
+            <span id="operator-terminal-toggle-icon">▾</span>
+          </div>
+        </div>
+        <div id="operator-terminal-content-box">
+          <div id="operator-live-terminal" style="font-family: monospace; font-size: 11px; line-height: 1.5; color: #94a3b8; max-height: 115px; overflow-y: auto; white-space: pre-wrap; background: #020617; padding: 10px 14px;">
+            Initializing real-time migration stream...
+          </div>
+        </div>
+      </div>
+
+      <!-- Dual View Switcher & Active Filter Bar -->
+      <div class="view-switch-bar" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+        <div style="display: inline-flex; background: #e2e8f0; padding: 3px; border-radius: 8px;">
+          <button id="operator-view-tab-accounts" class="view-switch-btn active" onclick="switchQueueView('operator', 'accounts')">
+            👥 Accounts Queue (<span class="operator-accounts-total-pill">--</span>)
+          </button>
+          <button id="operator-view-tab-domains" class="view-switch-btn" onclick="switchQueueView('operator', 'domains')">
+            🌐 Domain Directory (<span class="operator-domains-total-pill">--</span>)
+          </button>
+        </div>
+
+        <div id="operator-active-domain-filter-indicator" style="display: none; align-items: center; gap: 8px; font-size: 11.5px; background: #eff6ff; border: 1px solid #bfdbfe; padding: 4px 12px; border-radius: 999px;">
+          <span style="color: #1e40af; font-weight: 600;">🌐 Domain Filter: <strong id="operator-active-domain-name">ALL</strong></span>
+          <button class="btn btn-secondary btn-sm" onclick="runDomainResume(currentDomainFilter)" style="padding: 1px 7px; font-size: 10.5px; height: 22px;">▶️ Resume</button>
+          <button class="btn btn-secondary btn-sm" onclick="openDeltaModal(currentDomainFilter)" style="padding: 1px 7px; font-size: 10.5px; height: 22px; color: #1e40af; background: #fff;">⚡ Delta</button>
+          <button class="btn btn-outline-danger btn-sm" onclick="confirmDeleteCompletedDomain('operator', currentDomainFilter)" style="padding: 1px 6px; font-size: 10.5px; height: 22px;">🗑️ Clean</button>
+          <span style="cursor: pointer; color: #ef4444; font-weight: 700; font-size: 13px; margin-left: 4px;" onclick="onDomainFilterChange('ALL')" title="Show All Accounts">✕</span>
+        </div>
+      </div>
+
+      <!-- Main Data Card: Dual-View Container -->
+      <div class="table-card">
+        <!-- 1. Accounts Queue Sub-View -->
+        <div id="operator-accounts-view-container">
+          <div class="table-header" style="padding: 12px 18px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h2 style="margin: 0; font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                <span>📋</span> My Migration Queue & Live Status
+              </h2>
+              <span id="operator-engine-status-badge" class="badge" style="background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; font-weight: 600;">Engine: Checking...</span>
+              <span class="live-sync-indicator" style="font-size: 11px; color: #059669; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px;">
+                <span class="sync-dot live-pulse" style="width: 6px; height: 6px; border-radius: 50%; background: #059669; display: inline-block;"></span>
+                Live &bull; Synced <span class="sync-last-time">just now</span>
+              </span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div style="position: relative; display: flex; align-items: center;">
+                <span style="position: absolute; left: 9px; font-size: 12px; color: #94a3b8; pointer-events: none;">🔍</span>
+                <input type="text" id="operator-user-search-input" class="table-search" placeholder="Search accounts..." style="padding-left: 28px; width: 175px; height: 32px; font-size: 12px; border-radius: 6px;">
+              </div>
+              <button id="btn-operator-resume" class="btn btn-action-resume btn-sm" title="Resume migration for all remaining accounts" style="display: inline-flex; align-items: center; gap: 5px;">
+                ▶️ Resume Migration
+              </button>
+              <button id="btn-operator-delta" class="btn btn-secondary btn-sm" title="Incremental catch-up for newly arrived or missed items with zero duplicates" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #1e40af; background: #eff6ff; border-color: #bfdbfe; height: 32px;">
+                ⚡ Delta Catch-Up
+              </button>
+              <button id="btn-operator-pause" class="btn btn-secondary btn-sm btn-action-pause" title="Pause migration workers" style="display: inline-flex; align-items: center; gap: 4px; height: 32px;">
+                ⏸️ Pause
+              </button>
+              <button id="btn-operator-refresh" class="btn btn-primary btn-sm" title="Refresh real-time queue progress from database" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; height: 32px;">
+                <span class="refresh-icon">🔄</span> Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Secondary Utility & Quick Filters Toolbar -->
+          <div class="table-toolbar-secondary">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div class="filter-chip-group">
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">Status:</span>
+                <button class="filter-chip active" data-filter="ALL" onclick="setStatusFilter('ALL')">All Accounts</button>
+                <button class="filter-chip" data-filter="ACTIVE" onclick="setStatusFilter('ACTIVE')">Active Transferring</button>
+                <button class="filter-chip" data-filter="PENDING" onclick="setStatusFilter('PENDING')">Pending / Partial</button>
+                <button class="filter-chip" data-filter="COMPLETED" onclick="setStatusFilter('COMPLETED')">Completed</button>
+                <button class="filter-chip" data-filter="FAILED" onclick="setStatusFilter('FAILED')">Failed</button>
+              </div>
+
+              <!-- Domain Dropdown & Delete Completed Domain Option -->
+              <div style="display: flex; align-items: center; gap: 6px; border-left: 1px solid #cbd5e1; padding-left: 10px;">
+                <span style="font-size: 11px; font-weight: 600; color: #64748b;">Domain:</span>
+                <select id="operator-domain-select" class="form-select form-select-sm" onchange="onDomainFilterChange(this.value)" style="height: 28px; font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; font-weight: 600; min-width: 140px; color: #0f172a;">
+                  <option value="ALL">All Domains</option>
+                </select>
+                <button id="btn-operator-delete-completed-domain" class="btn btn-outline-danger btn-sm" onclick="confirmDeleteCompletedDomain('operator')" title="Delete completed and inactive accounts for the selected domain" style="height: 28px; font-size: 11px; padding: 2px 8px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;">
+                  🗑️ Delete Inactive / Done
+                </button>
+              </div>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <button id="btn-operator-scan-source" class="btn btn-secondary btn-sm" title="Scan source data size & objects to compute exact remaining work" style="font-size: 11px; padding: 3px 8px; height: 28px;">🔍 Scan Sizes</button>
+              <button id="btn-operator-sync-names" class="btn btn-secondary btn-sm" title="Sync exact display names from source Google Workspace to destination users" style="font-size: 11px; padding: 3px 8px; height: 28px;">👤 Sync Names</button>
+              <button id="btn-operator-view-logs" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 3px 8px; height: 28px;">📜 Item Logs</button>
+              <button id="btn-operator-retry" class="btn btn-secondary btn-sm" style="font-size: 11px; padding: 3px 8px; height: 28px;">🔄 Retry Failed</button>
+              <a href="/api/report" class="btn btn-secondary btn-sm" download style="font-size: 11px; padding: 3px 8px; height: 28px; display: inline-flex; align-items: center; gap: 4px;">📥 Export CSV</a>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>Source User</th>
+                  <th>Destination User</th>
+                  <th>Overall Status</th>
+                  <th>Mail</th>
+                  <th>Drive</th>
+                  <th>Contacts</th>
+                  <th>Calendar</th>
+                  <th style="text-align: right; width: 115px;">Action</th>
+                </tr>
+              </thead>
+              <tbody id="operator-user-table-body">
+                <tr>
+                  <td colspan="8" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                    No accounts currently running. Use the <strong>Discovery & Service Mapping Wizard</strong> to start a migration.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. Domain Directory Sub-View (Scalable for 100+ Domains) -->
+        <div id="operator-domains-view-container" class="hidden">
+          <div class="table-header" style="padding: 12px 18px;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <h2 style="margin: 0; font-size: 15px; font-weight: 700; color: #0f172a; display: flex; align-items: center; gap: 8px;">
+                <span>🌐</span> Source Domain Directory & Health
+              </h2>
+              <span class="live-sync-indicator" style="font-size: 11px; color: #059669; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 2px 8px; border-radius: 999px;">
+                <span class="sync-dot live-pulse" style="width: 6px; height: 6px; border-radius: 50%; background: #059669; display: inline-block;"></span>
+                Live &bull; Synced <span class="sync-last-time">just now</span>
+              </span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <div style="position: relative; display: flex; align-items: center;">
+                <span style="position: absolute; left: 9px; font-size: 12px; color: #94a3b8; pointer-events: none;">🔍</span>
+                <input type="text" id="operator-domain-search-input" class="table-search" placeholder="Search 100+ domains..." oninput="renderDomainDirectoryTable('operator')" style="padding-left: 28px; width: 195px; height: 32px; font-size: 12px; border-radius: 6px;">
+              </div>
+              <button class="btn btn-action-resume btn-sm" onclick="runDomainResume('ALL')" title="Resume all remaining migration jobs across all domains" style="display: inline-flex; align-items: center; gap: 5px;">
+                ▶️ Resume All Domains
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="openDeltaModal('ALL')" title="Delta catch-up across all domains" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #1e40af; background: #eff6ff; border-color: #bfdbfe; height: 32px;">
+                ⚡ Delta All
+              </button>
+              <button class="btn btn-primary btn-sm" onclick="manualRefreshProgress()" title="Refresh live progress" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; height: 32px;">
+                <span class="refresh-icon">🔄</span> Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- Domain Directory Quick Status Filter Chips -->
+          <div class="table-toolbar-secondary">
+            <div class="filter-chip-group">
+              <span style="font-size: 11px; font-weight: 600; color: #64748b;">Filter Domains:</span>
+              <button class="filter-chip active" data-domain-filter="ALL" onclick="setDomainDirectoryFilter('operator', 'ALL')">All Domains</button>
+              <button class="filter-chip" data-domain-filter="ACTIVE" onclick="setDomainDirectoryFilter('operator', 'ACTIVE')">Transferring</button>
+              <button class="filter-chip" data-domain-filter="COMPLETED" onclick="setDomainDirectoryFilter('operator', 'COMPLETED')">Completed (100%)</button>
+              <button class="filter-chip" data-domain-filter="PENDING" onclick="setDomainDirectoryFilter('operator', 'PENDING')">In Progress / Pending</button>
+              <button class="filter-chip" data-domain-filter="ERRORS" onclick="setDomainDirectoryFilter('operator', 'ERRORS')">Has Errors</button>
+            </div>
+          </div>
+
+          <div class="table-responsive">
+            <table class="domain-directory-table">
+              <thead>
+                <tr>
+                  <th>Source Domain</th>
+                  <th>Accounts</th>
+                  <th>Progress & Completion</th>
+                  <th>Transfer Breakdown</th>
+                  <th>Status</th>
+                  <th style="text-align: right; width: 230px;">Domain Actions</th>
+                </tr>
+              </thead>
+              <tbody id="operator-domains-table-body">
+                <tr>
+                  <td colspan="6" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                    Loading domain directory...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- =======================================================================
+         OPERATOR TAB 3: PILOT SANDBOX TESTING
+         ======================================================================= -->
+    <section id="tab-operator-pilot" class="tab-pane operator-pane hidden">
+      <div class="sandbox-card">
+        <div class="card-header" style="margin-bottom: 8px;">
+          <div>
+            <h2 style="color: var(--success); font-size: 16px;">🧪 Pilot Sandbox: Test 1 Account First</h2>
+            <p>Always verify 1 account before executing bulk migration on 100+ accounts.</p>
+          </div>
+          <button id="btn-pilot-copy-cid-quick" class="btn btn-secondary btn-sm" title="Copy Client ID">
+            📋 Copy Client ID: <span id="pilot-client-id-short" style="font-family: monospace; font-weight: 600;">...</span>
+          </button>
+        </div>
+
+        <div class="sandbox-form">
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">
+              Source Email (Domain A)
+            </label>
+            <input type="email" id="pilot-source-email" placeholder="e.g. testuser@primarydomain.com">
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); display: block; margin-bottom: 4px;">
+              Target Email (Domain B)
+            </label>
+            <input type="email" id="pilot-target-email" placeholder="e.g. testuser@justanydomain.com">
+          </div>
+          <div>
+            <button id="btn-run-pilot-test" class="btn btn-success" style="height: 38px;">
+              ▶️ Run Pilot Migration
+            </button>
+          </div>
+        </div>
+
+        <div class="sandbox-checkboxes">
+          <label><input type="checkbox" id="pilot-chk-mail" checked> ✉️ Mail</label>
+          <label><input type="checkbox" id="pilot-chk-drive" checked> 📁 Drive</label>
+          <label><input type="checkbox" id="pilot-chk-contacts" checked> 👤 Contacts</label>
+          <label><input type="checkbox" id="pilot-chk-calendar" checked> 📅 Calendar</label>
+          <label title="Uses Google Chat Import API (https://www.googleapis.com/auth/chat.import)"><input type="checkbox" id="pilot-chk-chat"> 💬 Chat</label>
+        </div>
+
+        <div id="pilot-status-box" style="margin-top: 14px; padding: 12px; background: #ffffff; border: 1px solid #bbf7d0; border-radius: var(--radius-sm); font-size: 13px;" class="hidden">
+          <span id="pilot-status-text">Ready.</span>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+
+  <!-- =========================================================================
+       MODAL & TOASTS
+       ========================================================================= -->
+  <div class="modal-overlay" id="action-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modal-title">Confirm Action</h3>
+        <button id="btn-modal-close" style="background: none; border: none; color: #64748b; cursor: pointer; font-size: 18px;">✕</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer">
+        <button id="btn-modal-cancel" class="btn btn-secondary">Cancel</button>
+        <button id="btn-modal-confirm" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audit & Item Logs Modal -->
+  <div class="modal-overlay" id="logs-modal" style="display: none;">
+    <div class="modal-box" style="max-width: 950px; width: 95%; max-height: 90vh; display: flex; flex-direction: column;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin: 0; font-size: 16px; font-weight: 700;">📜 Migration Item Audit Logs</h3>
+          <p style="margin: 3px 0 0; font-size: 12px; color: #64748b;">Live audit and progress records of all migrated emails, Drive files, folders, contacts & calendar events.</p>
+        </div>
+        <button id="btn-logs-modal-close" style="background: none; border: none; color: #64748b; cursor: pointer; font-size: 20px;">✕</button>
+      </div>
+      <div style="padding: 10px 20px; background: #f8fafc; border-bottom: 1px solid var(--border); display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <select id="logs-filter-service" style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); font-size: 12px;">
+          <option value="">All Services</option>
+          <option value="mail">Mail</option>
+          <option value="drive">Drive</option>
+          <option value="contacts">Contacts</option>
+          <option value="calendar">Calendar</option>
+        </select>
+        <select id="logs-filter-status" style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); font-size: 12px;">
+          <option value="">All Statuses</option>
+          <option value="SUCCESS">Success</option>
+          <option value="FAILED">Failed</option>
+          <option value="SKIPPED">Skipped</option>
+        </select>
+        <input type="text" id="logs-filter-user" placeholder="Filter by user..." style="padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); font-size: 12px; min-width: 180px;" />
+        <button id="btn-logs-refresh" class="btn btn-secondary btn-sm">🔄 Refresh</button>
+        <span id="logs-stats-summary" style="font-size: 12px; color: #64748b; margin-left: auto;"></span>
+      </div>
+      <div style="flex: 1; overflow-y: auto; padding: 12px 20px; max-height: 60vh;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+          <thead>
+            <tr style="text-align: left; border-bottom: 1px solid var(--border); color: #64748b; font-size: 11px;">
+              <th style="padding: 8px 6px;">Time</th>
+              <th style="padding: 8px 6px;">Service</th>
+              <th style="padding: 8px 6px;">User</th>
+              <th style="padding: 8px 6px;">Item / Subject / Name</th>
+              <th style="padding: 8px 6px;">Status</th>
+              <th style="padding: 8px 6px;">Details</th>
+            </tr>
+          </thead>
+          <tbody id="logs-table-body">
+            <tr><td colspan="6" style="padding: 24px; text-align: center; color: #94a3b8;">Click Refresh or open to view logs.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="modal-footer" style="padding: 10px 20px;">
+        <button id="btn-logs-modal-done" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Authenticator App (2FA) Management Modal -->
+  <div class="modal-overlay" id="totp-manage-modal" style="display: none;">
+    <div class="modal-box" style="max-width: 500px; width: 95%;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin: 0; font-size: 16px; font-weight: 700;">📲 Google Authenticator (2FA)</h3>
+          <p style="margin: 3px 0 0; font-size: 12px; color: #64748b;">Manage Authenticator App-based sign-in for your account.</p>
+        </div>
+        <button id="btn-totp-manage-close" style="background: none; border: none; color: #64748b; cursor: pointer; font-size: 20px;">✕</button>
+      </div>
+      <div style="padding: 20px;">
+        <div id="totp-manage-status-banner" style="margin-bottom: 16px; padding: 12px; border-radius: 8px; font-size: 13px;"></div>
+
+        <!-- Setup / Pair New Device Container -->
+        <div id="totp-manage-setup-box" class="hidden">
+          <p style="font-size: 12px; color: #475569; margin: 0 0 12px 0;">
+            1. Open Google Authenticator or Microsoft Authenticator on your mobile phone.<br>
+            2. Scan this QR code or manually enter the key below:
+          </p>
+          <div style="display: flex; gap: 16px; align-items: center; margin-bottom: 16px;">
+            <img id="totp-manage-qr-img" src="" alt="Authenticator QR Code" style="width: 130px; height: 130px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; background: #fff;" />
+            <div style="flex: 1;">
+              <label style="font-size: 11px; font-weight: 600; color: #64748b;">Manual Setup Key</label>
+              <code id="totp-manage-key-display" style="font-family: monospace; font-size: 12px; font-weight: 700; color: #2563eb; display: block; margin: 4px 0 8px 0; word-break: break-all;"></code>
+              <button type="button" id="btn-totp-manage-copy-key" class="btn btn-secondary btn-sm" style="font-size: 11px;">📋 Copy Key</button>
+            </div>
+          </div>
+          <div class="form-group" style="margin-bottom: 16px;">
+            <label style="font-size: 12px; font-weight: 600;">3. Enter 6-digit code shown in Authenticator app</label>
+            <input type="text" id="input-totp-manage-code" maxlength="6" placeholder="000000" style="text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 8px; font-family: monospace; width: 100%;" />
+          </div>
+          <button id="btn-totp-manage-activate" class="btn btn-success btn-lg" style="width: 100%;">⚡ Activate Authenticator App</button>
+        </div>
+
+        <!-- Already Active Container -->
+        <div id="totp-manage-disable-box" class="hidden" style="text-align: center; padding: 10px 0;">
+          <p style="font-size: 13px; color: #334155; margin-bottom: 16px;">
+            Authenticator App is currently <strong>Active</strong>. You can sign in using your app without needing an email code.
+          </p>
+          <div style="display: flex; gap: 10px; justify-content: center;">
+            <button id="btn-totp-manage-reconfigure" class="btn btn-secondary btn-sm">🔄 Pair New Device</button>
+            <button id="btn-totp-manage-disable" class="btn btn-danger btn-sm">Disable Authenticator</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script src="/static/app.js?v=9.4"></script>
+</body>
+</html>

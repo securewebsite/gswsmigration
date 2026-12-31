@@ -1,0 +1,49 @@
+credentials:
+  source_service_account_path: credentials/service_account.json
+  dest_service_account_path: credentials/service_account.json
+  source_admin_email: admin@source-domain.com
+  dest_admin_email: admin@dest-domain.com
+domains:
+  source_domain: primarydomain.com
+  dest_domain: justanydomain.com
+  holding_domain: thirddomain.com
+concurrency:
+  max_parallel_users: 6
+  max_threads_per_user: 2
+rate_limiting:
+  max_retries: 7
+  initial_backoff_seconds: 2.0
+  max_backoff_seconds: 64.0
+  jitter: true
+migration_settings:
+  mapping_file: mapping.csv
+  database_path: migration_state.db
+  mail:
+    enabled: true
+    method: import
+    preserve_date_header: true
+    sync_labels: true
+    max_message_size_bytes: 36700160
+    list_batch_size: 500
+  drive:
+    enabled: true
+    target_root_folder_name: Migrated Drive
+    convert_google_docs: true
+    upload_chunk_size_bytes: 8388608
+    max_file_size_bytes: 0
+    include_shared_with_me: false
+  contacts:
+    enabled: true
+    deduplicate: true
+    sync_contact_groups: true
+  chat:
+    enabled: true
+    include_direct_messages: true
+    include_group_chats: true
+    complete_import: true
+    migrate_attachments: true
+    migrate_reactions: true
+logging:
+  level: INFO
+  log_directory: logs
+  report_directory: reports

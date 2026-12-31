@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Sync & Deploy Template: Local Machine -> Remote VPS
+# Copy to `sync.local.sh` (ignored by Git) or pass arguments directly:
+#   bash sync.sh.example <VPS_HOST> [SSH_USER] [SSH_KEY_PATH]
+# ==============================================================================
+
+set -euo pipefail
+
+DEST_HOST="${1:-YOUR_VPS_IP}"
+DEST_USER="${2:-root}"
+KEY_FILE="${3:-~/.ssh/id_ed25519}"
+DEST_DIR="/opt/gws-migration/"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+SSH_CMD="ssh"
+if [ -n "${KEY_FILE}" ]; then
+  EXPANDED_KEY="${KEY_FILE/#\~/$HOME}"
+  if [ -f "${EXPANDED_KEY}" ]; then
+    SSH_CMD="ssh -i ${EXPANDED_KEY}"
+    echo "Using SSH Key: ${EXPANDED_KEY}"
+  fi
+fi
+
+echo "Syncing project files to ${DEST_USER}@${DEST_HOST}:${DEST_DIR}..."
+
+rsync -avz --progress \
+  -e "${SSH_CMD}" \
+  --exclude '.venv/' \
+  --exclude '__pycache__/' \
+  --exclude '*.pyc' \
+  --exclude '*.pyo' \
+  --exclude '.pytest_cache/' \
+  --exclude '.git/' \
+  --exclude '.DS_Store' \
+  --exclude 'migration_state.db*' \
+  --exclude 'mapping.csv' \
+  --exclude '.env' \
+  --exclude 'credentials/*.json' \
+  --exclude 'logs/' \
+  --exclude 'LOG_imapsync/' \
+  --exclude 'reports/' \
+  "${SCRIPT_DIR}/" "${DEST_USER}@${DEST_HOST}:${DEST_DIR}"
+
+echo "Restarting gws-migration service on VPS..."
+${SSH_CMD} "${DEST_USER}@${DEST_HOST}" "sudo systemctl restart gws-migration && sudo systemctl is-active gws-migration"

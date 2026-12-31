@@ -1,0 +1,3 @@
+source_email,target_email,migrate_mail,migrate_drive,migrate_contacts,migrate_calendar,migrate_chat
+alice@source-domain.com,alice@dest-domain.com,true,true,true,true,false
+bob@source-domain.com,bob@dest-domain.com,true,true,true,true,false

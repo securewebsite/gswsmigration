@@ -1,0 +1,20 @@
+[Unit]
+Description=Google Workspace Migration Console Web Service
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/gws-migration
+Environment="PATH=/opt/gws-migration/.venv/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/opt/gws-migration/.venv/bin/python cli.py serve --host 127.0.0.1 --port 8080
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+# Resource limits for large concurrency operations
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

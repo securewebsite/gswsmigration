@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Work Document & SOP: Google Workspace Migration & Domain Swap</title>
+  <style>
+    @media print {
+      body { font-size: 11pt; }
+      .no-print { display: none !important; }
+      .page-break { page-break-before: always; }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.6;
+      color: #1e293b;
+      background: #f8fafc;
+      margin: 0;
+      padding: 40px 20px;
+    }
+    .doc-container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 50px 60px;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05);
+    }
+    .header-bar {
+      border-bottom: 2px solid #2563eb;
+      padding-bottom: 20px;
+      margin-bottom: 30px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    .header-bar h1 {
+      margin: 0;
+      font-size: 24px;
+      color: #0f172a;
+    }
+    .header-bar p {
+      margin: 5px 0 0 0;
+      color: #64748b;
+      font-size: 14px;
+    }
+    .meta-badge {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      padding: 4px 12px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    h2 {
+      color: #0f172a;
+      font-size: 18px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 8px;
+      margin-top: 35px;
+      margin-bottom: 16px;
+    }
+    h3 {
+      color: #1e293b;
+      font-size: 15px;
+      margin-top: 20px;
+      margin-bottom: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid #cbd5e1;
+      padding: 10px 14px;
+      text-align: left;
+    }
+    th {
+      background: #f1f5f9;
+      color: #334155;
+      font-weight: 600;
+    }
+    tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    .callout {
+      padding: 14px 18px;
+      border-radius: 8px;
+      margin: 16px 0;
+      font-size: 13px;
+    }
+    .callout-info {
+      background: #eff6ff;
+      border-left: 4px solid #2563eb;
+      color: #1e40af;
+    }
+    .callout-warning {
+      background: #fffbeb;
+      border-left: 4px solid #d97706;
+      color: #92400e;
+    }
+    .callout-success {
+      background: #f0fdf4;
+      border-left: 4px solid #16a34a;
+      color: #166534;
+    }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: #0f172a;
+    }
+    .code-box {
+      background: #0f172a;
+      color: #38bdf8;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      margin: 10px 0;
+    }
+    .btn-print {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-print:hover {
+      background: #1d4ed8;
+    }
+    ul, ol {
+      padding-left: 20px;
+      font-size: 14px;
+    }
+    li {
+      margin-bottom: 6px;
+    }
+    .signature-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid #e2e8f0;
+    }
+    .signature-line {
+      border-bottom: 1px solid #94a3b8;
+      margin-top: 40px;
+      margin-bottom: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="doc-container">
+    <div class="header-bar">
+      <div>
+        <h1>Standard Operating Procedure (SOP)</h1>
+        <p>Google Workspace Cross-Domain Tenant Migration & Domain Swap</p>
+      </div>
+      <div>
+        <span class="meta-badge">Version 2.0 • Production</span>
+        <button class="btn-print no-print" onclick="window.print()" style="margin-left: 10px;">🖨️ Print / Save PDF</button>
+      </div>
+    </div>
+
+    <h2>1. Executive Summary & Objective</h2>
+    <p>
+      This operational document defines the complete procedure for migrating Google Workspace data across separate tenants and swapping domain names without password collection or service downtime.
+    </p>
+    <p>
+      <strong>Data Scope:</strong> Gmail (RFC822 dates & user labels), Google Drive (full folder hierarchies, binary files & native Google Docs conversion), Google Contacts, and Google Calendar.
+    </p>
+
+    <h2>2. Roles & Prerequisites</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Role / Requirement</th>
+          <th>Description</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Source Tenant Admin</strong></td>
+          <td>Super Admin credentials on source Google Workspace account</td>
+          <td>Verified</td>
+        </tr>
+        <tr>
+          <td><strong>Destination Tenant Admin</strong></td>
+          <td>Super Admin credentials on destination Google Workspace account</td>
+          <td>Verified</td>
+        </tr>
+        <tr>
+          <td><strong>DNS Authority</strong></td>
+          <td>Ability to create TXT verification records for holding and primary domains</td>
+          <td>Verified</td>
+        </tr>
+        <tr>
+          <td><strong>Migration Web Console</strong></td>
+          <td>Access to console at <code>http://YOUR_SERVER_IP/</code> or <code>http://localhost:8080/</code></td>
+          <td>Active</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h2>2.1 Passwordless Console Authentication & Roles</h2>
+    <p>The Migration Console uses a <strong>pure white enterprise design</strong> with <strong>passwordless token authentication</strong>:</p>
+    <ul>
+      <li><strong>Sign In:</strong> Access via personal Access Token or Magic Link (<code>/?token=...</code>) or registered email lookup.</li>
+      <li><strong>Sign Up:</strong> Self-service registration generating an instant secure token and direct magic link.</li>
+      <li><strong>Administrator Role (2 Focused Options Only):</strong> (1) <strong>Service Account & DWD</strong> (Upload key, copy 21-digit Client ID & scopes, set domains), and (2) <strong>Users & Progress</strong> (Organization statistics, live migration progress table, operator tokens).</li>
+      <li><strong>Operator Role (Interactive 3-Step Wizard):</strong> (1) Find all source users, (2) Check & fetch destination accounts, and (3) Select specific services (<code>Mail</code>, <code>Drive</code>, <code>Contacts</code>, <code>Calendar</code>) per user to map and migrate.</li>
+    </ul>
+
+    <h2>3. The 8-Stage Execution Runbook</h2>
+
+    <h3>Stage 1: Connect Service Account & Authorize Domain-Wide Delegation</h3>
+    <div class="callout callout-info">
+      <strong>Key Concept:</strong> A single Service Account Client ID is authorized across <strong>BOTH</strong> tenants in Google Admin Console. This allows automated API impersonation without user passwords.
+    </div>
+    <ol>
+      <li>Open the <strong>Migration Web Console</strong> in your browser.</li>
+      <li>Enter your <strong>Old Primary Domain</strong>, <strong>New Tenant Domain</strong>, and <strong>Holding Domain</strong>, then click <strong>Save Domains</strong>.</li>
+      <li>Under <strong>Connect Google Service Account</strong>, upload the Service Account <code>.json</code> key file (or run <code>bash create_service_account.sh</code>).</li>
+      <li>Click <strong>Copy Client ID</strong> and <strong>Copy Scopes</strong>.</li>
+      <li>Log into <strong>Google Admin Console</strong> (<code>admin.google.com</code>) for <strong>BOTH</strong> tenants:
+        <ul>
+          <li>Go to: <em>Security ➔ API Controls ➔ Manage Domain-wide Delegation ➔ Add new</em>.</li>
+          <li>Paste the <strong>Client ID</strong> and <strong>Scopes</strong>, then click <strong>Authorize</strong>.</li>
+        </ul>
+      </li>
+      <li>In the Web Console, click <strong>Test Connection</strong> to confirm green checks.</li>
+    </ol>
+    <div class="code-box">
+https://mail.google.com/,https://www.googleapis.com/auth/drive,https://www.googleapis.com/auth/contacts,https://www.googleapis.com/auth/contacts.other.readonly,https://www.googleapis.com/auth/calendar,https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group
+    </div>
+
+    <h3>Stage 2: Pilot Sandbox Test (1 User First)</h3>
+    <div class="callout callout-success">
+      <strong>Best Practice:</strong> Always test with 1 pilot account to verify emails, drive folders, contacts, and calendar before touching all accounts.
+    </div>
+    <ol>
+      <li>In the green <strong>Pilot Test with 1 User First</strong> section:</li>
+      <li>Enter Source test user (e.g. <code>pilot@primarydomain.com</code>) and Destination test user (e.g. <code>pilot@justanydomain.com</code>).</li>
+      <li>Click <strong>Run Pilot Test</strong>.</li>
+      <li>Log into the destination test mailbox to verify data integrity:
+        <ul>
+          <li><strong>Gmail:</strong> Original received dates and labels preserved.</li>
+          <li><strong>Drive:</strong> Folder tree and files accessible.</li>
+          <li><strong>Contacts:</strong> Phone numbers, notes, and emails populated.</li>
+          <li><strong>Calendar:</strong> Events and recurring meetings populated without invite spam.</li>
+        </ul>
+      </li>
+    </ol>
+
+    <h3>Stage 3: Auto-Provision Accounts in Destination Tenant</h3>
+    <ol>
+      <li>In Phase 1 of the Web Console, click <strong>Auto-Provision Users</strong>.</li>
+      <li>The system automatically reads all source accounts and creates matching users in the destination tenant with identical display names, given names, family names, and secure temporary passwords.</li>
+    </ol>
+
+    <h3>Stage 4: Execute Full Organization Data Migration</h3>
+    <ol>
+      <li>In Phase 2 of the Web Console, click <strong>Auto-Discover All Users</strong>.</li>
+      <li>Click <strong>Start Full Migration</strong>.</li>
+      <li>The multi-threaded worker pool transfers all accounts concurrently with real-time SQLite checkpointing.</li>
+      <li>If any items pause due to API quotas, click <strong>Retry Failures</strong> (safely skips already completed items).</li>
+    </ol>
+
+    <h3>Stage 5: Add Temporary Holding Domain to Source Tenant</h3>
+    <ol>
+      <li>In the Source Tenant Google Admin Console, go to: <em>Account ➔ Domains ➔ Manage domains</em>.</li>
+      <li>Click <strong>Add a domain</strong> and enter your holding domain (e.g. <code>thirddomain.com</code>) as a <strong>Secondary domain</strong>.</li>
+      <li>Complete TXT DNS verification to activate it.</li>
+    </ol>
+
+    <h3>Stage 6: Rename Source Users & Strip Aliases</h3>
+    <div class="callout callout-warning">
+      <strong>Important:</strong> Google automatically leaves the old email as an alias when renaming a user. These aliases MUST be deleted, otherwise Google will not allow the primary domain to be removed.
+    </div>
+    <ol>
+      <li>In Phase 3 of the Web Console, click <strong>Rename Source & Strip Aliases</strong>.</li>
+      <li>The system renames all users: <code>user@primarydomain.com</code> ➔ <code>user@thirddomain.com</code> and immediately deletes the alias <code>user@primarydomain.com</code>.</li>
+    </ol>
+
+    <h3>Stage 7: Audit & Delete Primary Domain from Source Tenant</h3>
+    <ol>
+      <li>In the Web Console, click <strong>Verify Release</strong>.</li>
+      <li>Confirm that Blocking Users, Aliases, and Groups all equal <strong>0</strong>.</li>
+      <li>In Source Google Admin Console, go to <em>Account ➔ Domains ➔ Manage domains</em>, locate <code>primarydomain.com</code>, and click <strong>Remove / Delete</strong>.</li>
+    </ol>
+
+    <h3>Stage 8: Add Primary Domain to Destination & Final Rename</h3>
+    <ol>
+      <li>In Destination Google Admin Console, go to: <em>Account ➔ Domains ➔ Manage domains</em>.</li>
+      <li>Click <strong>Add a domain</strong> and add <code>primarydomain.com</code> as a <strong>Secondary domain</strong>. Verify DNS.</li>
+      <li>In Phase 3 of the Web Console, click <strong>Finalize User Rename</strong>.</li>
+      <li>All destination users are switched to <code>user@primarydomain.com</code>. The migration is complete!</li>
+    </ol>
+
+    <h2>4. Sign-Off & Verification Table</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Stage</th>
+          <th>Lead Responsible</th>
+          <th>Verification Status</th>
+          <th>Date Completed</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Stage 1: DWD Scopes Configured</td>
+          <td>Super Admin</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 2: Pilot User Validated</td>
+          <td>QA / Operator</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 3: Accounts Provisioned</td>
+          <td>Operator</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 4: Data Migration 100%</td>
+          <td>Migration Engineer</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 5: Holding Domain Active</td>
+          <td>Source Admin</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 6: Source Users Renamed</td>
+          <td>Operator</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 7: Primary Domain Released</td>
+          <td>Source Admin</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+        <tr>
+          <td>Stage 8: Final Destination Rename</td>
+          <td>Dest Admin</td>
+          <td>[ &nbsp; ] Passed</td>
+          <td>_____________</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="signature-grid">
+      <div>
+        <p><strong>Approved by Project Lead:</strong></p>
+        <div class="signature-line"></div>
+        <p style="font-size: 12px; color: #64748b;">Signature & Date</p>
+      </div>
+      <div>
+        <p><strong>Approved by Super Administrator:</strong></p>
+        <div class="signature-line"></div>
+        <p style="font-size: 12px; color: #64748b;">Signature & Date</p>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>

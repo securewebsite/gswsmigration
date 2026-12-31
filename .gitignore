@@ -1,0 +1,51 @@
+# ==============================================================================
+# Google Workspace Migration Suite - Git Ignore Rules
+# Protects service account keys, environment secrets, databases, and logs.
+# ==============================================================================
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+
+# Google Cloud Service Account Credentials & SSH Keys
+credentials/*.json
+credentials/*.pem
+credentials/*.key
+credentials/*.p12
+*.pem
+*.key
+
+# Local / Production Runtime Data & User Mappings
+mapping.csv
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Logs & Generated Reports
+logs/
+LOG_imapsync/
+reports/
+*.log
+
+# Private/Local Server Sync Scripts (Use sync.sh.example as template)
+sync.sh
+syncbsws.sh
+sync*.local.sh
+
+# Python & IDE Artifacts
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.DS_Store
+.vscode/
+.idea/
+.agents/
