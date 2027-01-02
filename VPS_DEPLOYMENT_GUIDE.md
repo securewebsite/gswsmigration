@@ -133,16 +133,25 @@ chmod 600 /opt/gws-migration/credentials/*.json
 
 ---
 
-## SMTP Email Setup & Magic Links (Forgot Token)
+## SMTP Email Setup & Single-Use Login Links
 
-If a user forgets their token:
-1. They enter their email and click **"✉️ Forgot? Email magic link"**.
-2. **If SMTP is configured**: The system sends an email with a 1-click magic link (`https://yourdomain/?token=...`).
-3. **If SMTP is not configured**: The web app generates a secure direct login link directly on screen so nobody is locked out.
+When SMTP is not configured yet (or outgoing mail fails), the login page will not expose passcodes or tokens on screen. Use one of these administrator workflows instead:
 
-To configure SMTP on VPS:
+### First-Time Admin Sign-In / Bootstrap (No SMTP Required)
+1. **Using `ADMIN_TOKEN` from `.env`:** Switch to the **🔑 Token** tab on the Sign In screen and paste your `ADMIN_TOKEN`.
+2. **Via CLI on the server (if `ADMIN_TOKEN` was auto-generated or forgotten):**
+   ```bash
+   # Generate a single-use 24-hour login link (?ml=...)
+   .venv/bin/python cli.py create-invite --email admin@example.com
+
+   # Or rotate and print a fresh personal access token once
+   .venv/bin/python cli.py rotate-token --email admin@example.com
+   ```
+3. **Inviting Operators without SMTP:** In the Admin Console (**👥 Users & Migration Progress** -> **Operator & Admin Access Management**), create the user or click **🔗 1-Time Invite** to copy a single-use `/?ml=...` link.
+
+### Configuring Outgoing SMTP (Recommended)
 - Navigate to the Admin Console (`🔑 Service Account & DWD` tab).
 - Scroll to **✉️ SMTP Email Service Setup**.
-- Enter your SMTP credentials (e.g. Gmail App Password, SendGrid, Amazon SES, or local Postfix) and click **💾 Save SMTP Settings**.
-- Click **🧪 Send Test Email** to verify outgoing delivery.
+- Enter your SMTP credentials (e.g. Gmail App Password, Zoho, SendGrid, Amazon SES, or local Postfix) and click **💾 Save SMTP Settings**.
+- Click **🧪 Send Test Email** to verify outgoing delivery. Once verified, Email OTP sign-in and automated milestone notifications will send directly by email.
 
